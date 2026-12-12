@@ -59,6 +59,37 @@
     return { input: i, output: o, total: (i === null && o === null) ? null : (i || 0) + (o || 0) };
   }
 
+
+  /* Read an SSE stream and hand each text delta to onDelta. Returns the joined text. */
+  async function readSSE(res, onDelta, pick) {
+    var reader = res.body && res.body.getReader ? res.body.getReader() : null;
+    if (!reader) throw new Error('no stream body');
+    var decoder = new TextDecoder('utf-8');
+    var buf = '';
+    var out = '';
+    var meta = { usage: null, model: null, finish: null };
+    for (;;) {
+      var step = await reader.read();
+      if (step.done) break;
+      buf += decoder.decode(step.value, { stream: true });
+      var idx;
+      while ((idx = buf.indexOf('\n\n')) !== -1) {
+        var chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        chunk.split('\n').forEach(function (line) {
+          if (line.indexOf('data:') !== 0) return;
+          var payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') return;
+          var obj;
+          try { obj = JSON.parse(payload); } catch (e) { return; }
+          var piece = pick(obj, meta);
+          if (piece) { out += piece; if (onDelta) onDelta(piece, out); }
+        });
+      }
+    }
+    return { text: out, usage: meta.usage, model: meta.model, finish: meta.finish };
+  }
+
   /* ---------------------------------------------------------------- OpenAI shape */
   function openaiBody(model, system, messages) {
     var body = { model: model, messages: [] };
@@ -113,6 +144,47 @@
     if (!res.ok) throw fail(res.status, data, opts.label + ' rejected the key');
     var list = (data && (data.data || data.models)) || [];
     return list.map(function (m) { return m.id || m.name; }).filter(Boolean);
+  }
+
+
+  async function openaiChatStream(o, opts, onDelta) {
+    var base = trimBase(o.baseUrl || opts.base);
+    if (!base) throw new Error('No base URL set');
+    var headers = { 'Content-Type': 'application/json' };
+    if (o.key) headers.Authorization = 'Bearer ' + o.key;
+    if (opts.extraHeaders) {
+      Object.keys(opts.extraHeaders).forEach(function (k) { headers[k] = opts.extraHeaders[k]; });
+    }
+    var body = openaiBody(o.model, o.system, o.messages);
+    body.stream = true;
+    body.stream_options = { include_usage: true };
+    var res = await fetch(base + '/chat/completions', {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify(body),
+      signal: o.signal
+    });
+    var type = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+    if (!res.ok) {
+      var errBody = await readBody(res);
+      throw fail(res.status, errBody, opts.label + ' request failed');
+    }
+    if (type.indexOf('event-stream') === -1) {
+      var whole = await readBody(res);
+      var out = readOpenAI(whole, o.model);
+      if (out.text && onDelta) onDelta(out.text, out.text);
+      return out;
+    }
+    var r = await readSSE(res, onDelta, function (obj, meta) {
+      if (obj.usage) meta.usage = usageNumbers(obj.usage.prompt_tokens, obj.usage.completion_tokens);
+      if (obj.model) meta.model = obj.model;
+      var ch = obj.choices && obj.choices[0];
+      if (ch && ch.finish_reason) meta.finish = ch.finish_reason;
+      var d = ch && ch.delta && ch.delta.content;
+      if (Array.isArray(d)) return d.map(function (p) { return p && p.text ? p.text : ''; }).join('');
+      return d || '';
+    });
+    return { text: r.text, model: r.model || o.model, usage: r.usage, finish: r.finish };
   }
 
   /* ------------------------------------------------------------------ registry */
@@ -200,6 +272,9 @@
       },
       chat: function (o) {
         return openaiChat(o, { base: c.base, label: c.label, extraHeaders: c.extraHeaders });
+      },
+      chatStream: function (o, onDelta) {
+        return openaiChatStream(o, { base: c.base, label: c.label, extraHeaders: c.extraHeaders }, onDelta);
       }
     };
   });
@@ -224,6 +299,9 @@
     },
     chat: function (o) {
       return openaiChat(o, { base: 'https://api.openai.com/v1', label: 'OpenAI' });
+    },
+    chatStream: function (o, onDelta) {
+      return openaiChatStream(o, { base: 'https://api.openai.com/v1', label: 'OpenAI' }, onDelta);
     }
   };
 
@@ -274,6 +352,51 @@
         .join('\n');
       var u = (data && data.usage) || {};
       return { text: text, model: (data && data.model) || o.model, usage: usageNumbers(u.input_tokens, u.output_tokens), finish: data && data.stop_reason };
+    },
+    async chatStream(o, onDelta) {
+      var base = trimBase(o.baseUrl) || 'https://api.anthropic.com/v1';
+      var body = {
+        model: o.model,
+        max_tokens: 4096,
+        stream: true,
+        messages: o.messages.map(function (m) { return { role: m.role, content: m.text }; })
+      };
+      if (o.system) body.system = o.system;
+      var res = await fetch(base + '/messages', {
+        method: 'POST',
+        headers: PROVIDERS.anthropic.headers(o.key),
+        body: JSON.stringify(body),
+        signal: o.signal
+      });
+      var type = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+      if (!res.ok) {
+        var errBody = await readBody(res);
+        throw fail(res.status, errBody, 'Anthropic request failed');
+      }
+      if (type.indexOf('event-stream') === -1) {
+        var whole = await readBody(res);
+        var t2 = ((whole && whole.content) || []).filter(function (c) { return c.type === 'text'; }).map(function (c) { return c.text; }).join('\n');
+        if (t2 && onDelta) onDelta(t2, t2);
+        var u2 = (whole && whole.usage) || {};
+        return { text: t2, model: (whole && whole.model) || o.model, usage: usageNumbers(u2.input_tokens, u2.output_tokens), finish: whole && whole.stop_reason };
+      }
+      var inputTokens = null;
+      var outputTokens = null;
+      var modelName = o.model;
+      var finish = null;
+      var r = await readSSE(res, onDelta, function (obj, meta) {
+        if (obj.type === 'message_start' && obj.message) {
+          if (obj.message.usage) inputTokens = obj.message.usage.input_tokens;
+          if (obj.message.model) modelName = obj.message.model;
+        }
+        if (obj.type === 'content_block_delta' && obj.delta && obj.delta.type === 'text_delta') return obj.delta.text || '';
+        if (obj.type === 'message_delta') {
+          if (obj.usage && typeof obj.usage.output_tokens === 'number') outputTokens = obj.usage.output_tokens;
+          if (obj.delta && obj.delta.stop_reason) finish = obj.delta.stop_reason;
+        }
+        return '';
+      });
+      return { text: r.text, model: modelName, usage: usageNumbers(inputTokens, outputTokens), finish: finish };
     }
   };
 
@@ -322,6 +445,47 @@
       }
       var u = (data && data.usageMetadata) || {};
       return { text: text, model: o.model, usage: usageNumbers(u.promptTokenCount, u.candidatesTokenCount), finish: cand && cand.finishReason };
+    },
+    async chatStream(o, onDelta) {
+      var base = trimBase(o.baseUrl) || 'https://generativelanguage.googleapis.com/v1beta';
+      var body = {
+        contents: o.messages.map(function (m) {
+          return { role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.text }] };
+        })
+      };
+      if (o.system) body.systemInstruction = { parts: [{ text: o.system }] };
+      var url = base + '/models/' + encodeURIComponent(o.model) + ':streamGenerateContent?alt=sse&key=' + encodeURIComponent(o.key);
+      var res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: o.signal
+      });
+      var type = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+      if (!res.ok) {
+        var errBody = await readBody(res);
+        throw fail(res.status, errBody, 'Gemini request failed');
+      }
+      if (type.indexOf('event-stream') === -1) {
+        var whole = await readBody(res);
+        var cand0 = whole && whole.candidates && whole.candidates[0];
+        var t3 = cand0 && cand0.content && cand0.content.parts ? cand0.content.parts.map(function (p) { return p && p.text ? p.text : ''; }).join('') : '';
+        if (t3 && onDelta) onDelta(t3, t3);
+        var u3 = (whole && whole.usageMetadata) || {};
+        return { text: t3, model: o.model, usage: usageNumbers(u3.promptTokenCount, u3.candidatesTokenCount), finish: cand0 && cand0.finishReason };
+      }
+      var usage = null;
+      var finish = null;
+      var r = await readSSE(res, onDelta, function (obj, meta) {
+        if (obj.usageMetadata) usage = usageNumbers(obj.usageMetadata.promptTokenCount, obj.usageMetadata.candidatesTokenCount);
+        var c = obj.candidates && obj.candidates[0];
+        if (c && c.finishReason) finish = c.finishReason;
+        if (c && c.content && c.content.parts) {
+          return c.content.parts.map(function (p) { return p && p.text ? p.text : ''; }).join('');
+        }
+        return '';
+      });
+      return { text: r.text, model: o.model, usage: usage, finish: finish };
     }
   };
 
@@ -341,6 +505,9 @@
     },
     chat: function (o) {
       return openaiChat(o, { base: '', label: 'Server' });
+    },
+    chatStream: function (o, onDelta) {
+      return openaiChatStream(o, { base: '', label: 'Server' }, onDelta);
     }
   };
 
