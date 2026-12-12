@@ -7,7 +7,7 @@
   var PROVIDERS = MA.PROVIDERS;
   var STORAGE_KEY = 'model-agent.v1';
   var MAX_COMPARE = 3;
-  var PROVIDER_IDS = ['openai', 'anthropic', 'gemini', 'custom'];
+  var PROVIDER_IDS = MA.PROVIDER_ORDER;
 
   /* ------------------------------------------------------------------ i18n */
   var STR = {
@@ -46,6 +46,15 @@
       keyStatusOff: 'فاضي',
       getKey: 'هات مفتاح',
       clearKey: 'امسح',
+      baseLabel: 'عنوان السيرفر',
+      corsOk: 'المتصفح: شغال',
+      corsBlocked: 'المتصفح: ممنوع',
+      corsLocal: 'محلي',
+      corsUnknown: 'المتصفح: مش متأكد',
+      optionalKey: 'المفتاح اختياري',
+      openaiNote: 'OpenAI مش بيسمح للمتصفح يقرا ردّه (CORS). لنماذج OpenAI استخدم OpenRouter من خانته، أو سيرفر خاص بيك.',
+      ollamaNote: 'لازم Ollama يكون شغال على جهازك، ومسموح للعنوان ده (OLLAMA_ORIGINS). لو المتصفح رفض، شغّل التطبيق من جهازك بدل ما تفتحه من النت.',
+      baseHintShort: 'سيبها فاضية لاستخدام العنوان الافتراضي.',
       customBaseLabel: 'عنوان السيرفر المخصص',
       customBaseHint: 'لأي سيرفر متوافق مع OpenAI. مثال: https://openrouter.ai/api/v1، والتطبيق بيبعت لـ /chat/completions تحته.',
       customModelsLabel: 'موديلات السيرفر المخصص',
@@ -139,6 +148,15 @@
       keyStatusOff: 'empty',
       getKey: 'Get a key',
       clearKey: 'Clear',
+      baseLabel: 'Base URL',
+      corsOk: 'browser: works',
+      corsBlocked: 'browser: blocked',
+      corsLocal: 'local',
+      corsUnknown: 'browser: unknown',
+      optionalKey: 'key optional',
+      openaiNote: 'OpenAI does not let a browser read its response (CORS). For OpenAI models use OpenRouter in its own slot, or a server of your own.',
+      ollamaNote: 'Ollama has to be running on your machine and allow this origin (OLLAMA_ORIGINS). If the browser refuses, run the app locally instead of from the web.',
+      baseHintShort: 'Leave empty to use the default address.',
       customBaseLabel: 'Custom server base URL',
       customBaseHint: 'Any OpenAI-compatible server. Example: https://openrouter.ai/api/v1. The app posts to /chat/completions under it.',
       customModelsLabel: 'Custom server models',
@@ -257,9 +275,8 @@
       lang: 'ar',
       theme: 'auto',
       provider: 'openai',
-      keys: { openai: '', anthropic: '', gemini: '', custom: '' },
-      customBase: '',
-      customModels: [],
+      keys: {},
+      bases: {},
       modelCache: {},
       model: {},
       compareOn: false,
@@ -284,9 +301,12 @@
     Object.keys(d).forEach(function (k) {
       if (parsed[k] === undefined) parsed[k] = d[k];
     });
-    ['keys', 'modelCache', 'model'].forEach(function (k) {
+    ['keys', 'bases', 'modelCache', 'model'].forEach(function (k) {
       if (!parsed[k] || typeof parsed[k] !== 'object') parsed[k] = d[k];
     });
+    if (parsed.customBase && !parsed.bases.custom) parsed.bases.custom = parsed.customBase;
+    delete parsed.customBase;
+    delete parsed.customModels;
     if (!Array.isArray(parsed.conversations)) parsed.conversations = [];
     if (!Array.isArray(parsed.compareTargets) || !parsed.compareTargets.length) parsed.compareTargets = d.compareTargets;
     if (parsed.lang !== 'en') parsed.lang = 'ar';
@@ -345,28 +365,29 @@
     $('#input').focus();
   }
 
+  function baseFor(provider) {
+    var P = PROVIDERS[provider] || {};
+    return MA.trimBase(state.bases && state.bases[provider]) || MA.trimBase(P.baseUrl) || '';
+  }
+
   function targetReady(provider) {
-    if (provider === 'custom') {
-      return MA.trimBase(state.customBase) ? { ok: true } : { ok: false, reason: 'base' };
-    }
+    var P = PROVIDERS[provider] || {};
+    if (!baseFor(provider)) return { ok: false, reason: 'base' };
+    if (P.keyOptional) return { ok: true };
     return state.keys[provider] ? { ok: true } : { ok: false, reason: 'key' };
   }
   function currentModel() {
     var p = state.provider;
     var m = state.model[p];
     if (m) return m;
-    var cache = state.modelCache[p] || [];
-    return cache.length ? cache[0] : '';
+    var list = modelsFor(p);
+    return list.length ? list[0] : '';
   }
   function modelsFor(provider) {
-    if (provider === 'custom') {
-      var merged = (state.customModels || []).slice();
-      (state.modelCache.custom || []).forEach(function (m) {
-        if (merged.indexOf(m) === -1) merged.push(m);
-      });
-      return merged;
-    }
-    return state.modelCache[provider] || [];
+    var cached = state.modelCache[provider] || [];
+    if (cached.length) return cached;
+    var P = PROVIDERS[provider] || {};
+    return (P.fallback || []).slice();
   }
 
   /* ---------------------------------------------------------------- render */
@@ -407,10 +428,6 @@
 
     $('#settingsTitle').textContent = t('settings');
     $('#keysNote').textContent = t('keysNote');
-    $('#customBaseLabel').textContent = t('customBaseLabel');
-    $('#customBaseHint').textContent = t('customBaseHint');
-    $('#customModelsLabel').textContent = t('customModelsLabel');
-    $('#customModelsHint').textContent = t('customModelsHint');
     $('#defaultSystemLabel').textContent = t('defaultSystemLabel');
     $('#defaultSystemHint').textContent = t('defaultSystemHint');
     $('#clearKeysBtn').textContent = t('clearKeys');
@@ -883,7 +900,7 @@
         system: o.conv.system || state.defaultSystem || '',
         messages: messages,
         signal: ctrl.signal,
-        baseUrl: state.customBase
+        baseUrl: state.bases[o.tg.provider] || ''
       });
       var ms = Date.now() - p.startedAt;
       var msg = {
@@ -1054,7 +1071,7 @@
     modelNote = t('loadingModels');
     renderHint();
     try {
-      var ids = await P.listModels(state.keys[provider], state.customBase);
+      var ids = await P.listModels(state.keys[provider], state.bases[provider] || '');
       ids = (ids || []).filter(Boolean);
       state.modelCache[provider] = ids;
       if (!state.model[provider] && ids.length) state.model[provider] = pickDefaultModel(ids);
@@ -1080,18 +1097,32 @@
   }
 
   /* ------------------------------------------------------------ settings */
+  function corsBadge(id) {
+    var P = PROVIDERS[id] || {};
+    var kind = P.cors || 'unknown';
+    var label = kind === 'ok' ? t('corsOk')
+      : kind === 'blocked' ? t('corsBlocked')
+      : kind === 'local' ? t('corsLocal')
+      : t('corsUnknown');
+    return el('span', { class: 'cors cors-' + kind, text: label });
+  }
+
   function renderKeys() {
     var wrap = $('#keysList');
     if (!wrap) return;
     wrap.textContent = '';
     PROVIDER_IDS.forEach(function (id) {
-      var P = PROVIDERS[id];
+      var P = PROVIDERS[id] || {};
       var has = !!state.keys[id];
-      var row = el('div', { class: 'key-row' });
+      var row = el('div', { class: 'key-row', 'data-provider': id });
       var top = el('div', { class: 'key-top' });
       top.appendChild(el('span', { class: 'dot ' + id }));
       top.appendChild(el('strong', { text: providerLabel(id) }));
-      var status = el('span', { class: 'status' + (has ? ' on' : ''), text: has ? t('keyStatusOn') : t('keyStatusOff') });
+      top.appendChild(corsBadge(id));
+      var status = el('span', {
+        class: 'status' + (has ? ' on' : ''),
+        text: has ? t('keyStatusOn') : (P.keyOptional ? t('optionalKey') : t('keyStatusOff'))
+      });
       top.appendChild(status);
       row.appendChild(top);
 
@@ -1104,7 +1135,7 @@
       inp.addEventListener('input', function () {
         state.keys[id] = inp.value.trim();
         save();
-        status.textContent = state.keys[id] ? t('keyStatusOn') : t('keyStatusOff');
+        status.textContent = state.keys[id] ? t('keyStatusOn') : (P.keyOptional ? t('optionalKey') : t('keyStatusOff'));
         status.className = 'status' + (state.keys[id] ? ' on' : '');
         renderBanner();
         if (loadTimer) clearTimeout(loadTimer);
@@ -1126,22 +1157,46 @@
       }));
       row.appendChild(box);
 
+      row.appendChild(el('p', { class: 'key-help', text: t('baseLabel') }));
+      var baseBox = el('div', { class: 'key-input base' });
+      var baseInp = el('input', {
+        type: 'url', dir: 'ltr', value: state.bases[id] || '',
+        placeholder: P.baseUrl || 'https://...', autocomplete: 'off', spellcheck: 'false'
+      });
+      baseInp.addEventListener('input', function () {
+        var v = baseInp.value.trim();
+        if (v) state.bases[id] = v; else delete state.bases[id];
+        save();
+        renderBanner();
+      });
+      baseInp.addEventListener('change', function () {
+        if (state.keys[id] || P.keyOptional) ensureModels(id, true);
+      });
+      baseBox.appendChild(baseInp);
+      baseBox.appendChild(el('button', {
+        class: 'btn ghost small', type: 'button', text: t('clearKey'),
+        onclick: function () {
+          delete state.bases[id];
+          baseInp.value = '';
+          save(); renderBanner();
+        }
+      }));
+      row.appendChild(baseBox);
+
+      if (id === 'openai') row.appendChild(el('p', { class: 'key-help note-warn', text: t('openaiNote') }));
+      if (id === 'ollama') row.appendChild(el('p', { class: 'key-help note-warn', text: t('ollamaNote') }));
+
       var help = el('p', { class: 'key-help' });
       help.appendChild(el('a', {
         href: P.keyUrl, target: '_blank', rel: 'noopener',
         text: t('getKey') + ': ' + (id === 'custom' ? 'OpenRouter / OpenAI-compatible' : P.label)
       }));
-      if (id === 'custom') {
-        help.appendChild(document.createTextNode(' · ' + (lang === 'ar' ? 'المفتاح اختياري' : 'key optional')));
-      }
       row.appendChild(help);
       wrap.appendChild(row);
     });
   }
 
   function openSettings() {
-    $('#customBase').value = state.customBase || '';
-    $('#customModels').value = (state.customModels || []).join(', ');
     $('#defaultSystem').value = state.defaultSystem || '';
     renderKeys();
     var d = $('#settingsDialog');
@@ -1220,18 +1275,6 @@
       renderAll();
     });
 
-    $('#customBase').addEventListener('input', function (ev) {
-      state.customBase = ev.target.value.trim();
-      save();
-      renderBanner();
-    });
-    $('#customModels').addEventListener('input', function (ev) {
-      state.customModels = ev.target.value.split(',').map(function (s) { return s.trim(); })
-        .filter(Boolean);
-      save();
-      renderPickers();
-      renderCompareBar();
-    });
     $('#defaultSystem').addEventListener('input', function (ev) {
       state.defaultSystem = ev.target.value;
       save();
