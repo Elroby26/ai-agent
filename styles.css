@@ -336,6 +336,17 @@ html[data-theme="light"] .answer.error .body { color: #a11d1d; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+
+.answer.streaming .body::after {
+  content: '▍';
+  color: var(--accent);
+  animation: caret 1s steps(2, start) infinite;
+  margin-inline-start: 2px;
+}
+@keyframes caret { 50% { opacity: 0; } }
+.note-line { color: var(--warn); font-size: 11.5px; }
+.answer.streaming { border-color: rgba(124, 108, 255, .45); }
+
 /* ---------- composer ---------- */
 .composer-wrap { padding: 10px 16px 14px; border-top: 1px solid var(--line-soft); background: var(--panel); }
 .composer {
