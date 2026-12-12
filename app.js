@@ -930,6 +930,7 @@
       : [{ provider: state.provider, model: currentModel() }];
 
     input.value = '';
+    input.style.height = '';
     autoGrow(input);
     modelNote = '';
 
