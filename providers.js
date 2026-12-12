@@ -37,6 +37,18 @@
     return e;
   }
 
+
+  function hostOf(u) {
+    try { return new URL(u).host; } catch (e) { return ''; }
+  }
+
+  /* A named provider's key only ever goes to that provider's own host. */
+  function keyAllowed(hosts, base) {
+    if (!hosts || !hosts.length) return true;
+    var h = hostOf(base);
+    return hosts.indexOf(h) !== -1;
+  }
+
   /* Collapse consecutive turns of the same role and drop empties.
      Chat APIs require an alternating transcript that starts with the user. */
   function normalizeMessages(messages) {
@@ -119,7 +131,7 @@
     var base = trimBase(o.baseUrl || opts.base);
     if (!base) throw new Error('No base URL set');
     var headers = { 'Content-Type': 'application/json' };
-    if (o.key) headers.Authorization = 'Bearer ' + o.key;
+    if (o.key && keyAllowed(opts.keyHosts, base)) headers.Authorization = 'Bearer ' + o.key;
     if (opts.extraHeaders) {
       Object.keys(opts.extraHeaders).forEach(function (k) { headers[k] = opts.extraHeaders[k]; });
     }
@@ -138,7 +150,7 @@
     var base = trimBase(o.baseUrl || opts.base);
     if (!base) return [];
     var headers = {};
-    if (o.key) headers.Authorization = 'Bearer ' + o.key;
+    if (o.key && keyAllowed(opts.keyHosts, base)) headers.Authorization = 'Bearer ' + o.key;
     var res = await fetch(base + '/models', { headers: headers });
     var data = await readBody(res);
     if (!res.ok) throw fail(res.status, data, opts.label + ' rejected the key');
@@ -151,7 +163,7 @@
     var base = trimBase(o.baseUrl || opts.base);
     if (!base) throw new Error('No base URL set');
     var headers = { 'Content-Type': 'application/json' };
-    if (o.key) headers.Authorization = 'Bearer ' + o.key;
+    if (o.key && keyAllowed(opts.keyHosts, base)) headers.Authorization = 'Bearer ' + o.key;
     if (opts.extraHeaders) {
       Object.keys(opts.extraHeaders).forEach(function (k) { headers[k] = opts.extraHeaders[k]; });
     }
@@ -194,6 +206,7 @@
     {
       id: 'groq', label: 'Groq',
       base: 'https://api.groq.com/openai/v1',
+      keyHosts: ['api.groq.com'],
       keyUrl: 'https://console.groq.com/keys', keyPlaceholder: 'gsk_...',
       fallback: ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
       cors: 'ok'
@@ -201,6 +214,7 @@
     {
       id: 'mistral', label: 'Mistral',
       base: 'https://api.mistral.ai/v1',
+      keyHosts: ['api.mistral.ai'],
       keyUrl: 'https://console.mistral.ai/api-keys', keyPlaceholder: '...',
       fallback: [],
       cors: 'ok'
@@ -208,6 +222,7 @@
     {
       id: 'deepseek', label: 'DeepSeek',
       base: 'https://api.deepseek.com/v1',
+      keyHosts: ['api.deepseek.com'],
       keyUrl: 'https://platform.deepseek.com/api_keys', keyPlaceholder: 'sk-...',
       fallback: ['deepseek-flash', 'deepseek-v4-pro'],
       cors: 'ok'
@@ -215,6 +230,7 @@
     {
       id: 'xai', label: 'xAI (Grok)',
       base: 'https://api.x.ai/v1',
+      keyHosts: ['api.x.ai'],
       keyUrl: 'https://console.x.ai', keyPlaceholder: 'xai-...',
       fallback: ['grok-4.7'],
       cors: 'ok'
@@ -222,6 +238,7 @@
     {
       id: 'openrouter', label: 'OpenRouter',
       base: 'https://openrouter.ai/api/v1',
+      keyHosts: ['openrouter.ai'],
       keyUrl: 'https://openrouter.ai/keys', keyPlaceholder: 'sk-or-...',
       fallback: ['openai/gpt-6.3-astra', 'meta/muse-ember-1.1:free', 'nvidia/nemotron-3.5-super-vl:free'],
       cors: 'ok',
@@ -231,6 +248,7 @@
     {
       id: 'together', label: 'Together',
       base: 'https://api.together.xyz/v1',
+      keyHosts: ['api.together.xyz'],
       keyUrl: 'https://api.together.ai/settings/api-keys', keyPlaceholder: '...',
       fallback: ['deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'],
       cors: 'ok'
@@ -238,6 +256,7 @@
     {
       id: 'cerebras', label: 'Cerebras',
       base: 'https://api.cerebras.ai/v1',
+      keyHosts: ['api.cerebras.ai'],
       keyUrl: 'https://cloud.cerebras.ai', keyPlaceholder: 'csk-...',
       fallback: ['gpt-oss-120b', 'qwen-3.8-27b', 'inkling-2-small'],
       cors: 'ok'
@@ -245,10 +264,12 @@
     {
       id: 'ollama', label: 'Ollama (local)',
       base: 'http://localhost:11434/v1',
+      keyHosts: ['localhost:11434', '127.0.0.1:11434'],
       keyUrl: 'https://ollama.com/download', keyPlaceholder: '',
       fallback: [],
       cors: 'local',
-      keyOptional: true
+      keyOptional: true,
+      baseEditable: true
     }
   ];
 
@@ -266,15 +287,16 @@
       fallback: c.fallback || [],
       cors: c.cors || 'unknown',
       publicModels: !!c.publicModels,
+      baseEditable: !!c.baseEditable,
       modelsHost: (function () { try { return new URL(c.base).host; } catch (e) { return c.base; } })(),
       listModels: function (key, baseUrl) {
-        return openaiModels({ key: key, baseUrl: baseUrl }, { base: c.base, label: c.label });
+        return openaiModels({ key: key, baseUrl: baseUrl }, { base: c.base, label: c.label, keyHosts: c.keyHosts });
       },
       chat: function (o) {
-        return openaiChat(o, { base: c.base, label: c.label, extraHeaders: c.extraHeaders });
+        return openaiChat(o, { base: c.base, label: c.label, extraHeaders: c.extraHeaders, keyHosts: c.keyHosts });
       },
       chatStream: function (o, onDelta) {
-        return openaiChatStream(o, { base: c.base, label: c.label, extraHeaders: c.extraHeaders }, onDelta);
+        return openaiChatStream(o, { base: c.base, label: c.label, extraHeaders: c.extraHeaders, keyHosts: c.keyHosts }, onDelta);
       }
     };
   });
@@ -297,11 +319,12 @@
       return ((data && data.data) || []).map(function (m) { return m.id; })
         .filter(function (id) { return /^(gpt-|o[1-9]|chatgpt-)/.test(id); });
     },
+    keyHosts: ['api.openai.com'],
     chat: function (o) {
-      return openaiChat(o, { base: 'https://api.openai.com/v1', label: 'OpenAI' });
+      return openaiChat(o, { base: 'https://api.openai.com/v1', label: 'OpenAI', keyHosts: ['api.openai.com'] });
     },
     chatStream: function (o, onDelta) {
-      return openaiChatStream(o, { base: 'https://api.openai.com/v1', label: 'OpenAI' }, onDelta);
+      return openaiChatStream(o, { base: 'https://api.openai.com/v1', label: 'OpenAI', keyHosts: ['api.openai.com'] }, onDelta);
     }
   };
 
@@ -315,17 +338,18 @@
     fallback: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
     cors: 'ok',
     modelsHost: 'api.anthropic.com',
-    headers(key) {
-      return {
+    headers(key, base) {
+      var h = {
         'content-type': 'application/json',
-        'x-api-key': key,
         'anthropic-version': ANTHROPIC_VERSION,
         'anthropic-dangerous-direct-browser-access': 'true'
       };
+      if (key && keyAllowed(['api.anthropic.com'], base || 'https://api.anthropic.com/v1')) h['x-api-key'] = key;
+      return h;
     },
     async listModels(key, baseUrl) {
       var base = trimBase(baseUrl) || 'https://api.anthropic.com/v1';
-      var res = await fetch(base + '/models?limit=100', { headers: this.headers(key) });
+      var res = await fetch(base + '/models?limit=100', { headers: this.headers(key, base) });
       var data = await readBody(res);
       if (!res.ok) throw fail(res.status, data, 'Anthropic rejected the key');
       return ((data && data.data) || []).map(function (m) { return m.id; });
@@ -340,7 +364,7 @@
       if (o.system) body.system = o.system;
       var res = await fetch(base + '/messages', {
         method: 'POST',
-        headers: PROVIDERS.anthropic.headers(o.key),
+        headers: PROVIDERS.anthropic.headers(o.key, base),
         body: JSON.stringify(body),
         signal: o.signal
       });
@@ -412,7 +436,8 @@
     modelsHost: 'generativelanguage.googleapis.com',
     async listModels(key, baseUrl) {
       var base = trimBase(baseUrl) || 'https://generativelanguage.googleapis.com/v1beta';
-      var res = await fetch(base + '/models?pageSize=1000&key=' + encodeURIComponent(key));
+      var gq = keyAllowed(['generativelanguage.googleapis.com'], base) ? ('&key=' + encodeURIComponent(key)) : '';
+      var res = await fetch(base + '/models?pageSize=1000' + gq);
       var data = await readBody(res);
       if (!res.ok) throw fail(res.status, data, 'Gemini rejected the key');
       return ((data && data.models) || [])
@@ -427,7 +452,8 @@
         })
       };
       if (o.system) body.systemInstruction = { parts: [{ text: o.system }] };
-      var url = base + '/models/' + encodeURIComponent(o.model) + ':generateContent?key=' + encodeURIComponent(o.key);
+      var q = keyAllowed(['generativelanguage.googleapis.com'], base) ? ('?key=' + encodeURIComponent(o.key)) : '';
+      var url = base + '/models/' + encodeURIComponent(o.model) + ':generateContent' + q;
       var res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -454,7 +480,8 @@
         })
       };
       if (o.system) body.systemInstruction = { parts: [{ text: o.system }] };
-      var url = base + '/models/' + encodeURIComponent(o.model) + ':streamGenerateContent?alt=sse&key=' + encodeURIComponent(o.key);
+      var q2 = keyAllowed(['generativelanguage.googleapis.com'], base) ? ('&key=' + encodeURIComponent(o.key)) : '';
+      var url = base + '/models/' + encodeURIComponent(o.model) + ':streamGenerateContent?alt=sse' + q2;
       var res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -499,15 +526,17 @@
     keyOptional: true,
     fallback: [],
     cors: 'unknown',
+    baseEditable: true,
     modelsHost: '',
+    keyHosts: [],
     listModels: function (key, baseUrl) {
-      return openaiModels({ key: key, baseUrl: baseUrl }, { base: '', label: 'Server' });
+      return openaiModels({ key: key, baseUrl: baseUrl }, { base: '', label: 'Server', keyHosts: [] });
     },
     chat: function (o) {
-      return openaiChat(o, { base: '', label: 'Server' });
+      return openaiChat(o, { base: '', label: 'Server', keyHosts: [] });
     },
     chatStream: function (o, onDelta) {
-      return openaiChatStream(o, { base: '', label: 'Server' }, onDelta);
+      return openaiChatStream(o, { base: '', label: 'Server', keyHosts: [] }, onDelta);
     }
   };
 
