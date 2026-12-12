@@ -25,6 +25,11 @@
       <button class="link-btn" id="clearAllBtn" type="button">مسح الكل</button>
     </div>
     <nav class="conv-list" id="convList" aria-label="المحادثات"></nav>
+    <div class="cmp-head">
+      <span id="cmpHeadLabel">المقارنات</span>
+      <span class="count" id="cmpCount">0</span>
+    </div>
+    <button class="btn ghost block" id="cmpBtn" type="button">المقارنات المحفوظة</button>
     <div class="sidebar-foot">
       <button class="btn ghost" id="settingsBtn" type="button">الإعدادات</button>
       <button class="btn ghost" id="langBtn" type="button">EN</button>
@@ -100,6 +105,22 @@
       <div class="row">
         <button class="btn primary" id="sysSave" type="button">حفظ</button>
         <button class="btn ghost" id="sysReset" type="button">رجّع الافتراضي</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="cmpDialog" class="sheet">
+  <form method="dialog" class="sheet-inner">
+    <header class="sheet-head">
+      <h2 id="cmpTitle">المقارنات المحفوظة</h2>
+      <button class="icon-btn" value="close" aria-label="إغلاق">✕</button>
+    </header>
+    <div class="sheet-body">
+      <p class="note" id="cmpNote"></p>
+      <div id="cmpList" class="cmp-list"></div>
+      <div class="row">
+        <button class="btn ghost danger-text" id="cmpClearBtn" type="button">امسح كل المقارنات</button>
       </div>
     </div>
   </form>
