@@ -59,6 +59,20 @@
       imageTooBig: 'الصورة كبيرة أوي حتى بعد التصغير.',
       imagesNotSaved: 'الصور مش بتتحفظ على الجهاز: بتروح مع الرسالة في الجلسة دي بس.',
       imageDropped: 'صورة (مش محفوظة)',
+      cmpTitle: 'المقارنات المحفوظة',
+      cmpHead: 'المقارنات',
+      cmpBtn: 'المقارنات المحفوظة',
+      cmpNote: 'كل مقارنة بتتحفظ على الجهاز ده لوحدها: السؤال، الموديلات، إجاباتها، الوقت والتوكنز. مفيش مفاتيح بتتحفظ معاها.',
+      cmpEmpty: 'لسه مفيش مقارنات محفوظة. شغّل مقارنة وهتتحفظ لوحدها.',
+      cmpClear: 'امسح كل المقارنات',
+      cmpClearConfirm: 'هتمسح كل المقارنات المحفوظة. متأكد؟',
+      cmpModels: '{n} موديل',
+      cmpTokens: '{n} توكن',
+      cmpNoTokens: 'المزوّد مرجّعش عدد التوكنز',
+      cmpError: 'خطأ',
+      cmpDelete: 'امسح',
+      cmpImages: '{n} صورة',
+      cmpOpen: 'افتح',
       keyStatusOn: 'متسجل',
       keyStatusOff: 'فاضي',
       getKey: 'هات مفتاح',
@@ -178,6 +192,20 @@
       imageTooBig: 'That image is too large even after resizing.',
       imagesNotSaved: 'Images are not saved on the device: they go with the message in this session only.',
       imageDropped: 'image (not saved)',
+      cmpTitle: 'Saved comparisons',
+      cmpHead: 'Comparisons',
+      cmpBtn: 'Saved comparisons',
+      cmpNote: 'Each comparison is saved on this device only: the prompt, the models, their answers, time and tokens. No keys are saved with it.',
+      cmpEmpty: 'No saved comparisons yet. Run one and it saves itself.',
+      cmpClear: 'Clear all comparisons',
+      cmpClearConfirm: 'This clears every saved comparison. Sure?',
+      cmpModels: '{n} models',
+      cmpTokens: '{n} tokens',
+      cmpNoTokens: 'provider returned no token count',
+      cmpError: 'error',
+      cmpDelete: 'Delete',
+      cmpImages: '{n} images',
+      cmpOpen: 'Open',
       keyStatusOn: 'saved',
       keyStatusOff: 'empty',
       getKey: 'Get a key',
@@ -321,6 +349,7 @@
         { provider: 'anthropic', model: '' }
       ],
       defaultSystem: '',
+      comparisons: [],
       conversations: [],
       activeId: null
     };
@@ -345,6 +374,7 @@
     delete parsed.customBase;
     delete parsed.customModels;
     if (!Array.isArray(parsed.conversations)) parsed.conversations = [];
+    if (!Array.isArray(parsed.comparisons)) parsed.comparisons = [];
     if (!Array.isArray(parsed.compareTargets) || !parsed.compareTargets.length) parsed.compareTargets = d.compareTargets;
     if (parsed.lang !== 'en') parsed.lang = 'ar';
     return parsed;
@@ -370,6 +400,9 @@
   var modelNote = '';
   var noticeNote = '';
   var pendingImages = [];
+  var cmpGroups = {};
+  var MAX_COMPARISONS = 40;
+  var MAX_CMP_CHARS = 1600000;
   var MAX_IMAGES = 4;
   var MAX_IMAGE_BYTES = 1400000;
   var modelNoteTimer = null;
@@ -498,6 +531,11 @@
     $('#refreshModelsBtn').setAttribute('aria-label', t('refreshModels'));
     document.title = t('appName');
 
+    $('#cmpHeadLabel').textContent = t('cmpHead');
+    $('#cmpBtn').textContent = t('cmpBtn');
+    $('#cmpTitle').textContent = t('cmpTitle');
+    $('#cmpNote').textContent = t('cmpNote');
+    $('#cmpClearBtn').textContent = t('cmpClear');
     $('#settingsTitle').textContent = t('settings');
     $('#keysNote').textContent = t('keysNote');
     $('#defaultSystemLabel').textContent = t('defaultSystemLabel');
@@ -530,6 +568,7 @@
     updateBusy();
     renderKeys();
     renderAttachState();
+    renderComparisons();
   }
 
   function renderConversations() {
@@ -1022,6 +1061,105 @@
     }
   }
 
+  /* --------------------------------------------------------- comparisons */
+  function cmpLabel(rec) {
+    var d = new Date(rec.ts || Date.now());
+    try {
+      return d.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB', {
+        day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
+      });
+    } catch (e) {
+      return d.toISOString().slice(0, 16).replace('T', ' ');
+    }
+  }
+
+  function saveComparison(g, conv) {
+    var entries = conv.messages.filter(function (m) {
+      return m.role === 'assistant' && m.compareGroup === g.id;
+    }).map(function (m) {
+      return {
+        provider: m.provider || '', model: m.model || '',
+        text: m.text || '', ms: typeof m.ms === 'number' ? m.ms : null,
+        usage: m.usage || null,
+        bad: m.kind === 'error', status: m.status || 0,
+        note: m.note || ''
+      };
+    });
+    if (!entries.length) return;
+    state.comparisons.unshift({
+      id: g.id, ts: g.ts || Date.now(), prompt: g.prompt || '',
+      images: g.images || 0, entries: entries
+    });
+    trimComparisons();
+    save();
+    renderComparisons();
+  }
+
+  function trimComparisons() {
+    var list = state.comparisons;
+    while (list.length > MAX_COMPARISONS) list.pop();
+    var size = 0;
+    try { size = JSON.stringify(list).length; } catch (e) { size = 0; }
+    while (list.length > 1 && size > MAX_CMP_CHARS) {
+      list.pop();
+      try { size = JSON.stringify(list).length; } catch (e) { size = 0; }
+    }
+  }
+
+  function renderComparisons() {
+    var box = $('#cmpList');
+    if (!box) return;
+    var n = (state.comparisons || []).length;
+    var badge = $('#cmpCount');
+    if (badge) badge.textContent = String(n);
+    box.textContent = '';
+    if (!n) {
+      box.appendChild(el('div', { class: 'cmp-empty', text: t('cmpEmpty') }));
+      return;
+    }
+    state.comparisons.forEach(function (rec) {
+      var head = el('div', { class: 'cmp-run-head' }, [
+        el('div', { class: 'meta' }, [
+          el('div', { class: 'when', text: cmpLabel(rec) + ' · ' + t('cmpModels', { n: rec.entries.length }) + (rec.images ? ' · ' + t('cmpImages', { n: rec.images }) : '') }),
+          el('div', { class: 'prompt', text: rec.prompt || '—' })
+        ]),
+        el('button', {
+          type: 'button', class: 'del', text: t('cmpDelete'), title: t('cmpDelete'),
+          onclick: function () {
+            state.comparisons = state.comparisons.filter(function (x) { return x.id !== rec.id; });
+            save();
+            renderComparisons();
+          }
+        })
+      ]);
+      var run = el('div', { class: 'cmp-run' }, [head]);
+      rec.entries.forEach(function (e2) {
+        var tokens = e2.usage && typeof e2.usage.total === 'number'
+          ? t('cmpTokens', { n: e2.usage.total })
+          : (e2.usage && typeof e2.usage.input === 'number'
+            ? t('cmpTokens', { n: (e2.usage.input || 0) + (e2.usage.output || 0) })
+            : t('cmpNoTokens'));
+        var who = el('div', { class: 'who' }, [
+          el('strong', { text: providerLabel(e2.provider) + ' · ' + (e2.model || '—') }),
+          el('span', { text: e2.ms === null ? '—' : (e2.ms / 1000).toFixed(1) + 's' }),
+          el('span', { text: tokens })
+        ]);
+        if (e2.bad) who.appendChild(el('span', { text: '· ' + t('cmpError') + (e2.status ? ' ' + e2.status : '') }));
+        var body = el('div', { class: 'cmp-entry' + (e2.bad ? ' bad' : '') }, [
+          who, el('div', { class: 'answer', text: e2.text || (e2.note || '') })
+        ]);
+        run.appendChild(body);
+      });
+      box.appendChild(run);
+    });
+  }
+
+  function openComparisons() {
+    renderComparisons();
+    var d = $('#cmpDialog');
+    if (d && !d.open) d.showModal();
+  }
+
   /* ------------------------------------------------------------- context */
   function buildContext(conv, stopIndex) {
     var msgs = conv.messages;
@@ -1168,6 +1306,15 @@
       pending = pending.filter(function (x) { return x.id !== p.id; });
       controllers = controllers.filter(function (c) { return c !== ctrl; });
       if (!pending.length) busy = false;
+      var grp = o.groupId ? cmpGroups[o.groupId] : null;
+      if (grp && !grp.saved) {
+        grp.done++;
+        if (grp.done >= grp.total) {
+          grp.saved = true;
+          delete cmpGroups[o.groupId];
+          saveComparison(grp, o.conv);
+        }
+      }
       save();
       updateBusy();
       renderChat();
@@ -1205,6 +1352,7 @@
     }
     save();
 
+    var started = 0;
     targets.forEach(function (tg) {
       var ready = targetReady(tg.provider);
       if (ready.ok && !tg.model) ensureModels(tg.provider);
@@ -1238,8 +1386,12 @@
         });
         return;
       }
+      started++;
       runTarget({ tg: tg, context: context, text: text, images: shots, conv: conv, groupId: groupId });
     });
+    if (groupId && started) {
+      cmpGroups[groupId] = { id: groupId, ts: Date.now(), prompt: text, images: shots.length, total: started, done: 0, saved: false };
+    }
 
     renderAll();
     scrollBottom(true);
@@ -1554,6 +1706,14 @@
       renderHint();
     });
     $('#newChatBtn').addEventListener('click', function () { newConv(); closeSidebar(); });
+    $('#cmpBtn').addEventListener('click', function () { openComparisons(); closeSidebar(); });
+    $('#cmpClearBtn').addEventListener('click', function () {
+      if (!state.comparisons || !state.comparisons.length) return;
+      if (!window.confirm(t('cmpClearConfirm'))) return;
+      state.comparisons = [];
+      save();
+      renderComparisons();
+    });
     $('#settingsBtn').addEventListener('click', openSettings);
     $('#sysBtn').addEventListener('click', openSys);
     $('#langBtn').addEventListener('click', function () {
