@@ -1,4 +1,4 @@
-/* app.js — وكيل الموديلات
+/* app.js: وكيل الموديلات
    One chat, several models. Keys stay in this browser. */
 (function () {
   'use strict';
@@ -32,7 +32,7 @@
       welcomeTitle: 'شات واحد… كل الموديلات',
       welcomeLead: 'تختار الموديل قبل ما تبعت، وتغيّره في نص المحادثة من غير ما السياق يضيع، أو تشغّل أكتر من موديل على نفس السؤال وتشوف الإجابات جنب بعض.',
       step1: 'هات مفتاح API من مزوّد (تحت فيه اختيارات مجانية).',
-      step2: 'حطه في الإعدادات — بيتخزن في المتصفح ده بس.',
+      step2: 'حطه في الإعدادات، وبيتخزن في المتصفح ده بس.',
       step3: 'اختار الموديل وابعت. كل إجابة جنبها الموديل والوقت وعدد التوكِنز.',
       freeTag: 'مجاني',
       paidTag: 'مدفوع',
@@ -47,7 +47,7 @@
       getKey: 'هات مفتاح',
       clearKey: 'امسح',
       customBaseLabel: 'عنوان السيرفر المخصص',
-      customBaseHint: 'لأي سيرفر متوافق مع OpenAI. مثال: https://openrouter.ai/api/v1 — التطبيق بيبعت لـ /chat/completions تحته.',
+      customBaseHint: 'لأي سيرفر متوافق مع OpenAI. مثال: https://openrouter.ai/api/v1، والتطبيق بيبعت لـ /chat/completions تحته.',
       customModelsLabel: 'موديلات السيرفر المخصص',
       customModelsHint: 'اكتب أسماء الموديلات مفصولة بفاصلة. لو السيرفر بيرد على /models، التطبيق هيجيبها لوحده كمان.',
       defaultSystemLabel: 'التوجيهات الافتراضية',
@@ -140,7 +140,7 @@
       getKey: 'Get a key',
       clearKey: 'Clear',
       customBaseLabel: 'Custom server base URL',
-      customBaseHint: 'Any OpenAI-compatible server. Example: https://openrouter.ai/api/v1 — the app posts to /chat/completions under it.',
+      customBaseHint: 'Any OpenAI-compatible server. Example: https://openrouter.ai/api/v1. The app posts to /chat/completions under it.',
       customModelsLabel: 'Custom server models',
       customModelsHint: 'Comma-separated model ids. If the server answers /models, the app also loads them itself.',
       defaultSystemLabel: 'Default instructions',
@@ -1129,7 +1129,7 @@
       var help = el('p', { class: 'key-help' });
       help.appendChild(el('a', {
         href: P.keyUrl, target: '_blank', rel: 'noopener',
-        text: t('getKey') + ' — ' + (id === 'custom' ? 'OpenRouter / OpenAI-compatible' : P.label)
+        text: t('getKey') + ': ' + (id === 'custom' ? 'OpenRouter / OpenAI-compatible' : P.label)
       }));
       if (id === 'custom') {
         help.appendChild(document.createTextNode(' · ' + (lang === 'ar' ? 'المفتاح اختياري' : 'key optional')));
