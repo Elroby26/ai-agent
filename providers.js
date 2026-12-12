@@ -130,7 +130,7 @@
       id: 'mistral', label: 'Mistral',
       base: 'https://api.mistral.ai/v1',
       keyUrl: 'https://console.mistral.ai/api-keys', keyPlaceholder: '...',
-      fallback: ['mistral-large-latest', 'mistral-small-latest'],
+      fallback: [],
       cors: 'ok'
     },
     {
