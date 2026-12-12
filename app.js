@@ -1065,7 +1065,7 @@
   function cmpLabel(rec) {
     var d = new Date(rec.ts || Date.now());
     try {
-      return d.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB', {
+      return d.toLocaleString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', {
         day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
       });
     } catch (e) {
