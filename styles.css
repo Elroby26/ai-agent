@@ -447,9 +447,10 @@ html[data-theme="light"] .answer.error .body { color: #a11d1d; }
   max-height: 190px; overflow: auto;
 }
 .cmp-entry.bad .answer { color: var(--danger); }
-.cmp-entry .del {
+.cmp-run-head .del, .cmp-entry .del {
   border: none; background: none; color: var(--muted); cursor: pointer;
-  font-size: 11px; text-decoration: underline; padding: 0;
+  font-size: 11px; text-decoration: underline; padding: 2px 4px;
+  align-self: flex-start; flex: 0 0 auto;
 }
 
 /* ---------- sheets ---------- */
