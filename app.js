@@ -935,6 +935,10 @@
       return hint ? head + '\n\n' + hint : head;
     }
     var host = (PROVIDERS[provider] && PROVIDERS[provider].modelsHost) || '';
+    if (!host) {
+      try { host = new URL(baseFor(provider)).host; } catch (e) { host = ''; }
+    }
+    if (!host) host = providerLabel(provider);
     return t('networkError', { host: host }) + '\n\n' + (err && err.message ? err.message : '');
   }
 
