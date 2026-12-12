@@ -347,6 +347,21 @@ html[data-theme="light"] .answer.error .body { color: #a11d1d; }
 .note-line { color: var(--warn); font-size: 11.5px; }
 .answer.streaming { border-color: rgba(124, 108, 255, .45); }
 
+
+.key-persist {
+  display: flex; align-items: center; gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+}
+.key-persist input { accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
+.key-persist label { font-size: 13px; font-weight: 600; cursor: pointer; }
+.key-help.base-fixed {
+  font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+  word-break: break-all; direction: ltr; text-align: left;
+}
+
 /* ---------- composer ---------- */
 .composer-wrap { padding: 10px 16px 14px; border-top: 1px solid var(--line-soft); background: var(--panel); }
 .composer {
