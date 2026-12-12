@@ -50,6 +50,15 @@
       keyClearedOnBaseChange: 'العنوان اتغيّر، فالمفتاح اتمسح. حط مفتاح السيرفر الجديد لو محتاجه.',
       dataNote: 'الرسالة وكل المحادثة بيتبعتوا للمزوّد اللي تختاره. في وضع المقارنة، نفس الرسالة بتتبعت لكل الموديلات المختارة مرة واحدة، وكل مزوّد بيحسب استهلاكه لوحده.',
       hintCost: 'المقارنة بتبعت لكل المزوّدين وكل واحد بيحسب استهلاكه',
+      attach: 'أضف صورة',
+      attachNone: 'المزوّد ده مش بياخد صور، فمفيش زرار صور هنا.',
+      attachMaybe: 'الصور بتتبعت للموديل، ولو الموديل مش بيدعم الصور المزوّد هيرفض الطلب.',
+      imageOnly: 'صور بس (JPG أو PNG). الصورة بتتصغّر قبل الإرسال.',
+      tooManyImages: 'الحد أربع صور في الرسالة الواحدة.',
+      imageFailed: 'الصورة دي مش اتقريت.',
+      imageTooBig: 'الصورة كبيرة أوي حتى بعد التصغير.',
+      imagesNotSaved: 'الصور مش بتتحفظ على الجهاز: بتروح مع الرسالة في الجلسة دي بس.',
+      imageDropped: 'صورة (مش محفوظة)',
       keyStatusOn: 'متسجل',
       keyStatusOff: 'فاضي',
       getKey: 'هات مفتاح',
@@ -160,6 +169,15 @@
       keyClearedOnBaseChange: 'The address changed, so the key was cleared. Add the new server key if you need it.',
       dataNote: 'Your message and the whole conversation go to the provider you pick. In compare mode the same message goes to every selected model at once, and each provider bills its own usage.',
       hintCost: 'compare sends to every provider, each one bills its own usage',
+      attach: 'Add an image',
+      attachNone: 'This provider does not take images, so there is no attach button.',
+      attachMaybe: 'Images go to the model; if the model does not support them the provider will refuse the request.',
+      imageOnly: 'Images only (JPG or PNG). Each image is resized before sending.',
+      tooManyImages: 'Four images per message at most.',
+      imageFailed: 'That image could not be read.',
+      imageTooBig: 'That image is too large even after resizing.',
+      imagesNotSaved: 'Images are not saved on the device: they go with the message in this session only.',
+      imageDropped: 'image (not saved)',
       keyStatusOn: 'saved',
       keyStatusOff: 'empty',
       getKey: 'Get a key',
@@ -351,12 +369,28 @@
   var timerHandle = null;
   var modelNote = '';
   var noticeNote = '';
+  var pendingImages = [];
+  var MAX_IMAGES = 4;
+  var MAX_IMAGE_BYTES = 1400000;
   var modelNoteTimer = null;
 
   function save() {
     try {
       var copy = {};
       Object.keys(state).forEach(function (k) { if (k !== 'keys') copy[k] = state[k]; });
+      copy.conversations = (state.conversations || []).map(function (c) {
+        return Object.assign({}, c, {
+          messages: (c.messages || []).map(function (m) {
+            if (!m.images || !m.images.length) return m;
+            var light = Object.assign({}, m, {
+              images: m.images.map(function (im) {
+                return { name: im && im.name ? im.name : '', bytes: im && im.bytes ? im.bytes : 0, dropped: true };
+              })
+            });
+            return light;
+          })
+        });
+      });
       copy.persistKeys = persistKeys;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(copy));
       if (persistKeys) localStorage.setItem(KEYS_KEY, JSON.stringify(state.keys));
@@ -495,6 +529,7 @@
     renderHint();
     updateBusy();
     renderKeys();
+    renderAttachState();
   }
 
   function renderConversations() {
@@ -713,7 +748,17 @@
 
   /* ------------------------------------------------------------ blocks */
   function userBlock(m) {
-    return el('div', { class: 'msg user' }, [el('div', { class: 'bubble', text: m.text })]);
+    var bubble = el('div', { class: 'bubble' });
+    if (m.images && m.images.length) {
+      var shots = el('div', { class: 'shots' });
+      m.images.forEach(function (img) {
+        if (img && img.dataUrl) shots.appendChild(el('img', { src: img.dataUrl, alt: img.name || '' }));
+        else shots.appendChild(el('span', { class: 'hint', text: '🖼 ' + t('imageDropped') }));
+      });
+      bubble.appendChild(shots);
+    }
+    if (m.text) bubble.appendChild(document.createTextNode(m.text));
+    return el('div', { class: 'msg user' }, [bubble]);
   }
 
   function answerBlock(m) {
@@ -889,6 +934,94 @@
     if (force || near) chat.scrollTop = chat.scrollHeight;
   }
 
+  /* ------------------------------------------------------------- images */
+  function bytesOf(dataUrl) {
+    var i = String(dataUrl || '').indexOf(',');
+    return i === -1 ? 0 : Math.round((dataUrl.length - i - 1) * 0.75);
+  }
+
+  function downscaleImage(file, maxDim, quality) {
+    return new Promise(function (resolve) {
+      var reader = new FileReader();
+      reader.onerror = function () { resolve(null); };
+      reader.onload = function () {
+        var raw = String(reader.result || '');
+        var img = new Image();
+        img.onerror = function () {
+          /* no decoder (or a broken file): keep the bytes if they are small enough */
+          var b = bytesOf(raw);
+          resolve(b && b <= MAX_IMAGE_BYTES ? { dataUrl: raw, mime: file.type || 'image/jpeg', w: 0, h: 0, bytes: b, resized: false } : null);
+        };
+        img.onload = function () {
+          try {
+            var scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            var cw = Math.max(1, Math.round(img.width * scale));
+            var ch = Math.max(1, Math.round(img.height * scale));
+            var canvas = document.createElement('canvas');
+            canvas.width = cw;
+            canvas.height = ch;
+            canvas.getContext('2d').drawImage(img, 0, 0, cw, ch);
+            var out = canvas.toDataURL('image/jpeg', quality);
+            resolve({ dataUrl: out, mime: 'image/jpeg', w: cw, h: ch, bytes: bytesOf(out), resized: true });
+          } catch (e) {
+            var b2 = bytesOf(raw);
+            resolve(b2 && b2 <= MAX_IMAGE_BYTES ? { dataUrl: raw, mime: file.type || 'image/jpeg', w: img.width, h: img.height, bytes: b2, resized: false } : null);
+          }
+        };
+        img.src = raw;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addFiles(files) {
+    var list = Array.prototype.slice.call(files || []);
+    for (var i = 0; i < list.length; i++) {
+      if (pendingImages.length >= MAX_IMAGES) { setModelNote(t('tooManyImages'), 6000); break; }
+      var f = list[i];
+      if (!f || !/^image\//.test(f.type || '')) { setModelNote(t('imageOnly'), 6000); continue; }
+      var shot = await downscaleImage(f, 1280, 0.82);
+      if (shot && shot.bytes > MAX_IMAGE_BYTES) shot = await downscaleImage(f, 1024, 0.65);
+      if (!shot) { setModelNote(t('imageTooBig'), 8000); continue; }
+      shot.name = f.name || 'image';
+      pendingImages.push(shot);
+    }
+    renderAttachments();
+    renderAttachState();
+  }
+
+  function renderAttachments() {
+    var box = $('#attachments');
+    if (!box) return;
+    box.textContent = '';
+    if (!pendingImages.length) { box.hidden = true; return; }
+    box.hidden = false;
+    pendingImages.forEach(function (img, i) {
+      var t2 = el('div', { class: 'thumb' });
+      t2.appendChild(el('img', { src: img.dataUrl, alt: img.name || '' }));
+      t2.appendChild(el('span', { class: 'size', text: Math.round(img.bytes / 1024) + 'KB' }));
+      t2.appendChild(el('button', {
+        type: 'button', text: '×', title: t('clearKey'),
+        onclick: function () { pendingImages.splice(i, 1); renderAttachments(); renderAttachState(); }
+      }));
+      box.appendChild(t2);
+    });
+  }
+
+  function renderAttachState() {
+    var btn = $('#attachBtn');
+    var note = $('#attachNote');
+    if (!btn) return;
+    var P = PROVIDERS[state.provider] || {};
+    var vision = P.vision || 'unknown';
+    btn.disabled = vision === 'no';
+    btn.title = vision === 'no' ? t('attachNone') : t('attach');
+    if (note) {
+      note.textContent = vision === 'no' ? t('attachNone') : (vision === 'model' || vision === 'unknown') ? t('attachMaybe') : '';
+      note.hidden = !note.textContent;
+    }
+  }
+
   /* ------------------------------------------------------------- context */
   function buildContext(conv, stopIndex) {
     var msgs = conv.messages;
@@ -897,8 +1030,11 @@
     var seen = {};
     for (var i = 0; i < end; i++) {
       var m = msgs[i];
-      if (m.role === 'user' && m.kind === 'text' && m.text) {
-        out.push({ role: 'user', text: m.text });
+      if (m.role === 'user' && m.kind === 'text') {
+        /* earlier turns carry the words only; the images ride with the turn being sent */
+        var entry = { role: 'user', text: m.text || '' };
+        if (!entry.text) entry.text = m.images && m.images.length ? '[' + t('imageDropped') + ']' : '';
+        if (entry.text) out.push(entry);
         continue;
       }
       if (m.role !== 'assistant') continue;
@@ -956,7 +1092,9 @@
     renderChat();
     scrollBottom(true);
 
-    var messages = MA.normalizeMessages(o.context.concat([{ role: 'user', text: o.text }]));
+    var turn = { role: 'user', text: o.text };
+    if (o.images && o.images.length) turn.images = o.images;
+    var messages = MA.normalizeMessages(o.context.concat([turn]));
     var args = {
       key: state.keys[o.tg.provider],
       model: o.tg.model,
@@ -1042,7 +1180,7 @@
     if (busy) return;
     var input = $('#input');
     var text = input.value.trim();
-    if (!text) return;
+    if (!text && !pendingImages.length) return;
 
     var conv = ensureConv();
     var context = buildContext(conv);
@@ -1058,7 +1196,10 @@
     autoGrow(input);
     modelNote = '';
 
-    conv.messages.push({ id: uid(), role: 'user', kind: 'text', text: text, ts: Date.now() });
+    var shots = pendingImages.slice();
+    pendingImages = [];
+    renderAttachments();
+    conv.messages.push({ id: uid(), role: 'user', kind: 'text', text: text, images: shots, ts: Date.now() });
     if (conv.messages.filter(function (m) { return m.role === 'user'; }).length === 1) {
       conv.title = text.length > 48 ? text.slice(0, 48) + '…' : text;
     }
@@ -1097,7 +1238,7 @@
         });
         return;
       }
-      runTarget({ tg: tg, context: context, text: text, conv: conv, groupId: groupId });
+      runTarget({ tg: tg, context: context, text: text, images: shots, conv: conv, groupId: groupId });
     });
 
     renderAll();
@@ -1122,7 +1263,7 @@
     conv.messages.splice(i, 1);
     save();
     renderChat();
-    runTarget({ tg: tg, context: context, text: u.text, conv: conv, groupId: m.compareGroup || null });
+    runTarget({ tg: tg, context: context, text: u.text, images: u.images || [], conv: conv, groupId: m.compareGroup || null });
   }
 
   function chooseAnswer(m) {
@@ -1375,6 +1516,11 @@
   /* ---------------------------------------------------------------- wire */
   function wire() {
     $('#sendBtn').addEventListener('click', send);
+    $('#attachBtn').addEventListener('click', function () { $('#fileInput').click(); });
+    $('#fileInput').addEventListener('change', function (ev) {
+      addFiles(ev.target.files);
+      ev.target.value = '';
+    });
     $('#stopBtn').addEventListener('click', function () {
       controllers.slice().forEach(function (c) { try { c.abort(); } catch (e) { /* ignore */ } });
     });
@@ -1390,6 +1536,7 @@
       save();
       renderPickers();
       renderBanner();
+      renderAttachState();
       ensureModels(state.provider);
     });
     $('#modelInput').addEventListener('input', function (ev) {
