@@ -61,6 +61,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   height: 100dvh;
 }
 
+.scrim { display: none; }
+
 /* ---------- sidebar ---------- */
 .sidebar {
   display: flex;
