@@ -106,6 +106,7 @@
       noUsage: 'التوكِنز مش راجعة من الموديل ده',
       loadingModels: 'بجيب الموديلات…',
       modelsLoaded: '{n} موديل متاح على المفتاح ده',
+      modelsLoadedOpen: '{n} موديل متاح',
       modelsFailed: 'مش قادر أجيب الموديلات: {message}',
       storageError: 'المتصفح رفض يحفظ البيانات (المساحة مليانة؟).',
       deleteConv: 'امسح',
@@ -208,6 +209,7 @@
       noUsage: 'This model returned no token counts',
       loadingModels: 'Loading models…',
       modelsLoaded: '{n} models available on this key',
+      modelsLoadedOpen: '{n} models available',
       modelsFailed: 'Could not load models: {message}',
       storageError: 'The browser refused to save (storage full?).',
       deleteConv: 'Delete',
@@ -1076,7 +1078,8 @@
       ids = (ids || []).filter(Boolean);
       state.modelCache[provider] = ids;
       if (!state.model[provider] && ids.length) state.model[provider] = pickDefaultModel(ids);
-      modelNote = ids.length ? t('modelsLoaded', { n: ids.length }) : '';
+      var openList = !!P0.publicModels && !state.keys[provider];
+      modelNote = ids.length ? t(openList ? 'modelsLoadedOpen' : 'modelsLoaded', { n: ids.length }) : '';
       save();
     } catch (err) {
       modelNote = t('modelsFailed', { message: describeError(err, provider).split('\n')[0] });
@@ -1087,14 +1090,29 @@
   }
 
   /* A sensible first model: cheap/fast variants first, otherwise the provider's own order. */
+  var NON_CHAT = /(image|imagen|dall|tts|whisper|transcri|audio|speech|embed|rerank|moderation|computer-use|realtime|live-|video|sora)/i;
+
   function pickDefaultModel(ids) {
-    var preferred = ['mini', 'flash', 'haiku', 'small', 'lite'];
+    var chat = ids.filter(function (id) { return !NON_CHAT.test(String(id)); });
+    var list = chat.length ? chat : ids;
+    /* Cheap chat variants first. Word-bounded, because "gemini" contains "mini". */
+    var preferred = [/(^|[-_/])mini($|[-_/])/, /flash/, /haiku/, /(^|[-_/])small($|[-_/])/, /lite/, /instant/];
     for (var i = 0; i < preferred.length; i++) {
-      for (var j = 0; j < ids.length; j++) {
-        if (ids[j].toLowerCase().indexOf(preferred[i]) !== -1) return ids[j];
+      for (var j = 0; j < list.length; j++) {
+        if (preferred[i].test(String(list[j]).toLowerCase())) return list[j];
       }
     }
-    return ids[0];
+    /* Aggregators list hundreds of ids: prefer a known chat vendor over whatever comes first. */
+    var FIRST_CHOICE = /^(openai\/|anthropic\/)/;
+    var CHAT_FAMILY = /^(google\/gemini-(?!nano-banana)|meta-llama\/|deepseek|qwen\/|mistralai\/|x-ai\/|groq\/)/;
+    var k;
+    for (k = 0; k < list.length; k++) {
+      if (FIRST_CHOICE.test(String(list[k])) && !/:batch/.test(String(list[k]))) return list[k];
+    }
+    for (k = 0; k < list.length; k++) {
+      if (CHAT_FAMILY.test(String(list[k])) && !/:batch/.test(String(list[k]))) return list[k];
+    }
+    return list[0];
   }
 
   /* ------------------------------------------------------------ settings */
