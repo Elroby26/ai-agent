@@ -193,6 +193,7 @@
       keyOptional: !!c.keyOptional,
       fallback: c.fallback || [],
       cors: c.cors || 'unknown',
+      publicModels: !!c.publicModels,
       modelsHost: (function () { try { return new URL(c.base).host; } catch (e) { return c.base; } })(),
       listModels: function (key, baseUrl) {
         return openaiModels({ key: key, baseUrl: baseUrl }, { base: c.base, label: c.label });
