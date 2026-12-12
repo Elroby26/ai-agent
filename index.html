@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>وكيل الموديلات</title>
+<meta name="description" content="شات واحد لموديلات OpenAI وAnthropic وGemini وأي موديل متوافق مع OpenAI. المفاتيح بتفضل في متصفحك." />
+<meta name="color-scheme" content="dark light" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%237c6cff'/%3E%3Ctext x='32' y='44' font-size='32' text-anchor='middle' fill='white' font-family='sans-serif'%3E%D9%88%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">و</div>
+      <div class="brand-text">
+        <strong id="brandName">وكيل الموديلات</strong>
+        <span id="brandTag">موديلات كتير، شات واحد</span>
+      </div>
+    </div>
+    <button class="btn primary block" id="newChatBtn" type="button">+ محادثة جديدة</button>
+    <div class="conv-head">
+      <span id="convHeadLabel">المحادثات</span>
+      <button class="link-btn" id="clearAllBtn" type="button">مسح الكل</button>
+    </div>
+    <nav class="conv-list" id="convList" aria-label="المحادثات"></nav>
+    <div class="sidebar-foot">
+      <button class="btn ghost" id="settingsBtn" type="button">الإعدادات</button>
+      <button class="btn ghost" id="langBtn" type="button">EN</button>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" id="menuBtn" type="button" aria-label="القائمة">☰</button>
+      <div class="picker" id="singlePicker">
+        <select id="providerSelect" aria-label="المزوّد"></select>
+        <span class="model-wrap">
+          <input id="modelInput" list="modelOptions" dir="ltr" autocomplete="off" spellcheck="false" aria-label="الموديل" placeholder="model" />
+          <datalist id="modelOptions"></datalist>
+        </span>
+        <button class="icon-btn" id="refreshModelsBtn" type="button" title="تحديث قائمة الموديلات" aria-label="تحديث قائمة الموديلات">↻</button>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="compareToggle" />
+        <span id="compareLabel">مقارنة</span>
+      </label>
+      <button class="icon-btn wide" id="sysBtn" type="button" title="توجيهات الوكيل">توجيهات</button>
+    </header>
+    <div class="compare-bar" id="compareBar" hidden></div>
+    <div class="banner" id="keyBanner" hidden></div>
+    <section class="chat" id="chat" aria-live="polite"></section>
+    <div class="composer-wrap">
+      <div class="composer">
+        <textarea id="input" rows="1" placeholder="اكتب سؤالك…" aria-label="رسالتك"></textarea>
+        <button class="btn primary send" id="sendBtn" type="button">إرسال</button>
+        <button class="btn danger send" id="stopBtn" type="button" hidden>إيقاف</button>
+      </div>
+      <div class="composer-hint" id="composerHint"></div>
+    </div>
+  </main>
+</div>
+
+<dialog id="settingsDialog" class="sheet">
+  <form method="dialog" class="sheet-inner">
+    <header class="sheet-head">
+      <h2 id="settingsTitle">الإعدادات</h2>
+      <button class="icon-btn" value="close" aria-label="إغلاق">✕</button>
+    </header>
+    <div class="sheet-body">
+      <p class="note" id="keysNote"></p>
+      <div id="keysList" class="keys"></div>
+      <div class="field">
+        <label for="customBase" id="customBaseLabel">عنوان السيرفر المخصص</label>
+        <input id="customBase" type="url" dir="ltr" placeholder="https://openrouter.ai/api/v1" autocomplete="off" spellcheck="false" />
+        <p class="hint" id="customBaseHint"></p>
+      </div>
+      <div class="field">
+        <label for="customModels" id="customModelsLabel">موديلات السيرفر المخصص</label>
+        <textarea id="customModels" rows="2" dir="ltr" placeholder="model-a, model-b" spellcheck="false"></textarea>
+        <p class="hint" id="customModelsHint"></p>
+      </div>
+      <div class="field">
+        <label for="defaultSystem" id="defaultSystemLabel">التوجيهات الافتراضية</label>
+        <textarea id="defaultSystem" rows="3"></textarea>
+        <p class="hint" id="defaultSystemHint"></p>
+      </div>
+      <div class="row">
+        <button class="btn ghost" id="clearKeysBtn" type="button">امسح كل المفاتيح</button>
+        <button class="btn ghost danger-text" id="clearDataBtn" type="button">امسح كل البيانات</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="sysDialog" class="sheet">
+  <form method="dialog" class="sheet-inner">
+    <header class="sheet-head">
+      <h2 id="sysTitle">توجيهات الوكيل</h2>
+      <button class="icon-btn" value="close" aria-label="إغلاق">✕</button>
+    </header>
+    <div class="sheet-body">
+      <p class="note" id="sysNote"></p>
+      <textarea id="sysText" rows="6"></textarea>
+      <div class="row">
+        <button class="btn primary" id="sysSave" type="button">حفظ</button>
+        <button class="btn ghost" id="sysReset" type="button">رجّع الافتراضي</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<script src="providers.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
