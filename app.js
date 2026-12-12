@@ -1063,7 +1063,8 @@
   /* -------------------------------------------------------------- models */
   async function ensureModels(provider, force) {
     var ready = targetReady(provider);
-    if (!ready.ok) return;
+    var P0 = PROVIDERS[provider] || {};
+    if (!ready.ok && !P0.publicModels) return;
     var cache = state.modelCache[provider] || [];
     if (cache.length && !force) return;
     var P = PROVIDERS[provider];
