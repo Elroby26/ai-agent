@@ -6,6 +6,7 @@
   var MA = window.MA;
   var PROVIDERS = MA.PROVIDERS;
   var STORAGE_KEY = 'model-agent.v1';
+  var KEYS_KEY = 'model-agent.keys.v1';
   var MAX_COMPARE = 3;
   var PROVIDER_IDS = MA.PROVIDER_ORDER;
 
@@ -41,7 +42,14 @@
       linkOpenAI: 'OpenAI',
       linkAnthropic: 'Anthropic',
       noFakeNote: 'مفيش ردود جاهزة: لو مفيش مفتاح، التطبيق بيقولك الناقص ومش بيختلق إجابة.',
-      keysNote: 'المفاتيح بتتخزن في متصفحك (localStorage) وبتتبعت للمزوّد نفسه بس. مفيش سيرفر في النص، ومفيش حد بيشوفها غيرك، وتقدر تمسحها في أي وقت من هنا.',
+      keysNote: 'المفتاح بيفضل في المتصفح ده، وبيتبعت للمزوّد بتاعه بس، مفيش سيرفر في النص. بس خد بالك: كل تطبيقاتك على elroby26.github.io بتشترك في نفس التخزين، فأي صفحة على العنوان ده تقدر تقرا المفتاح لو حصلتلها مشكلة. متحطش مفتاح بتعتمد عليه في حاجة تانية، ولو شاكك ألغيه من عند المزوّد.',
+      persistLabel: 'احفظ المفتاح على الجهاز',
+      persistHelp: 'من غير ما تعلّم هنا: المفتاح في الذاكرة بس، وبيضيع أول ما تقفل الصفحة أو تعمل تحديث.',
+      persistOn: 'محفوظ على الجهاز دلوقتي: هيفضل بعد ما تقفل الصفحة، وأي صفحة على نفس العنوان تقدر تقراه.',
+      persistOff: 'في الذاكرة بس دلوقتي: مفيش حاجة مكتوبة على الجهاز.',
+      keyClearedOnBaseChange: 'العنوان اتغيّر، فالمفتاح اتمسح. حط مفتاح السيرفر الجديد لو محتاجه.',
+      dataNote: 'الرسالة وكل المحادثة بيتبعتوا للمزوّد اللي تختاره. في وضع المقارنة، نفس الرسالة بتتبعت لكل الموديلات المختارة مرة واحدة، وكل مزوّد بيحسب استهلاكه لوحده.',
+      hintCost: 'المقارنة بتبعت لكل المزوّدين وكل واحد بيحسب استهلاكه',
       keyStatusOn: 'متسجل',
       keyStatusOff: 'فاضي',
       getKey: 'هات مفتاح',
@@ -144,7 +152,14 @@
       linkOpenAI: 'OpenAI',
       linkAnthropic: 'Anthropic',
       noFakeNote: 'No canned answers: without a key the app tells you what is missing instead of inventing a reply.',
-      keysNote: 'Keys are stored in your browser (localStorage) and sent only to the provider itself. No server in between, nobody else sees them, and you can clear them here any time.',
+      keysNote: 'The key stays in this browser and is sent only to its own provider, with no server in between. But be aware: every app of yours on elroby26.github.io shares the same storage, so any page on that address could read the key if it were ever compromised. Do not paste a key you rely on elsewhere, and revoke it if you are unsure.',
+      persistLabel: 'Save the key on this device',
+      persistHelp: 'Leave this off and the key lives in memory only: it disappears when you reload or close the page.',
+      persistOn: 'Saved on this device: it survives a reload, and any page on this same address could read it.',
+      persistOff: 'Memory only: nothing is written to the device.',
+      keyClearedOnBaseChange: 'The address changed, so the key was cleared. Add the new server key if you need it.',
+      dataNote: 'Your message and the whole conversation go to the provider you pick. In compare mode the same message goes to every selected model at once, and each provider bills its own usage.',
+      hintCost: 'compare sends to every provider, each one bills its own usage',
       keyStatusOn: 'saved',
       keyStatusOff: 'empty',
       getKey: 'Get a key',
@@ -278,6 +293,7 @@
       theme: 'auto',
       provider: 'openai',
       keys: {},
+      persistKeys: false,
       bases: {},
       modelCache: {},
       model: {},
@@ -303,7 +319,8 @@
     Object.keys(d).forEach(function (k) {
       if (parsed[k] === undefined) parsed[k] = d[k];
     });
-    ['keys', 'bases', 'modelCache', 'model'].forEach(function (k) {
+    delete parsed.keys;
+    ['bases', 'modelCache', 'model'].forEach(function (k) {
       if (!parsed[k] || typeof parsed[k] !== 'object') parsed[k] = d[k];
     });
     if (parsed.customBase && !parsed.bases.custom) parsed.bases.custom = parsed.customBase;
@@ -316,15 +333,34 @@
   }
 
   var state = loadState();
+  state.keys = state.keys || {};
+  var persistKeys = state.persistKeys === true;
+  if (persistKeys) {
+    try {
+      var storedKeys = JSON.parse(localStorage.getItem(KEYS_KEY) || 'null');
+      if (storedKeys && typeof storedKeys === 'object') {
+        Object.keys(storedKeys).forEach(function (id) {
+          if (typeof storedKeys[id] === 'string') state.keys[id] = storedKeys[id];
+        });
+      }
+    } catch (e) { /* a broken key blob is treated as no keys */ }
+  }
   var pending = [];
   var controllers = [];
   var busy = false;
   var timerHandle = null;
   var modelNote = '';
+  var noticeNote = '';
+  var modelNoteTimer = null;
 
   function save() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      var copy = {};
+      Object.keys(state).forEach(function (k) { if (k !== 'keys') copy[k] = state[k]; });
+      copy.persistKeys = persistKeys;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(copy));
+      if (persistKeys) localStorage.setItem(KEYS_KEY, JSON.stringify(state.keys));
+      else localStorage.removeItem(KEYS_KEY);
     } catch (e) {
       modelNote = t('storageError');
       renderHint();
@@ -602,10 +638,24 @@
     }));
   }
 
+  function setModelNote(text, ms) {
+    modelNote = text || '';
+    if (modelNoteTimer) { clearTimeout(modelNoteTimer); modelNoteTimer = null; }
+    if (modelNote) {
+      modelNoteTimer = setTimeout(function () { modelNote = ''; renderHint(); }, ms || 8000);
+    }
+    renderHint();
+  }
+
   function renderHint() {
     var h = $('#composerHint');
-    if (modelNote) { h.textContent = modelNote; return; }
-    h.textContent = (state.compareOn ? t('hintCompare') : t('hintIdle')) + ' · ' + t('hintNoFake');
+    var base = state.compareOn
+      ? t('hintCompare') + ' · ' + t('hintCost')
+      : t('hintIdle') + ' · ' + t('hintNoFake');
+    var text = base;
+    if (modelNote) text = modelNote + ' · ' + text;
+    if (noticeNote) text = text + ' · ' + noticeNote;
+    h.textContent = text;
   }
 
   function updateBusy() {
@@ -771,6 +821,7 @@
     });
     card.appendChild(links);
     card.appendChild(el('p', { class: 'hint', text: t('noFakeNote') }));
+    card.appendChild(el('p', { class: 'hint', text: t('dataNote') }));
     return card;
   }
 
@@ -1121,18 +1172,17 @@
     if (cache.length && !force) return;
     var P = PROVIDERS[provider];
     if (!P || !P.listModels) return;
-    modelNote = t('loadingModels');
-    renderHint();
+    setModelNote(t('loadingModels'), 20000);
     try {
       var ids = await P.listModels(state.keys[provider], state.bases[provider] || '');
       ids = (ids || []).filter(Boolean);
       state.modelCache[provider] = ids;
       if (!state.model[provider] && ids.length) state.model[provider] = pickDefaultModel(ids);
       var openList = !!P0.publicModels && !state.keys[provider];
-      modelNote = ids.length ? t(openList ? 'modelsLoadedOpen' : 'modelsLoaded', { n: ids.length }) : '';
+      setModelNote(ids.length ? t(openList ? 'modelsLoadedOpen' : 'modelsLoaded', { n: ids.length }) : '');
       save();
     } catch (err) {
-      modelNote = t('modelsFailed', { message: describeError(err, provider).split('\n')[0] });
+      setModelNote(t('modelsFailed', { message: describeError(err, provider).split('\n')[0] }), 15000);
     }
     renderPickers();
     renderCompareBar();
@@ -1180,6 +1230,22 @@
     var wrap = $('#keysList');
     if (!wrap) return;
     wrap.textContent = '';
+
+    var persistBox = el('div', { class: 'key-persist' });
+    var cb = el('input', { type: 'checkbox', id: 'persistKeys' });
+    cb.checked = persistKeys;
+    cb.addEventListener('change', function () {
+      persistKeys = cb.checked;
+      save();
+      renderKeys();
+      renderBanner();
+    });
+    persistBox.appendChild(cb);
+    persistBox.appendChild(el('label', { for: 'persistKeys', text: t('persistLabel') }));
+    wrap.appendChild(persistBox);
+    wrap.appendChild(el('p', { class: 'key-help', text: t('persistHelp') }));
+    wrap.appendChild(el('p', { class: 'key-help' + (persistKeys ? ' note-warn' : ''), text: persistKeys ? t('persistOn') : t('persistOff') }));
+
     PROVIDER_IDS.forEach(function (id) {
       var P = PROVIDERS[id] || {};
       var has = !!state.keys[id];
@@ -1203,6 +1269,7 @@
       var loadTimer = null;
       inp.addEventListener('input', function () {
         state.keys[id] = inp.value.trim();
+        if (state.keys[id]) noticeNote = '';
         save();
         status.textContent = state.keys[id] ? t('keyStatusOn') : (P.keyOptional ? t('optionalKey') : t('keyStatusOff'));
         status.className = 'status' + (state.keys[id] ? ' on' : '');
@@ -1227,30 +1294,43 @@
       row.appendChild(box);
 
       row.appendChild(el('p', { class: 'key-help', text: t('baseLabel') }));
-      var baseBox = el('div', { class: 'key-input base' });
-      var baseInp = el('input', {
-        type: 'url', dir: 'ltr', value: state.bases[id] || '',
-        placeholder: P.baseUrl || 'https://...', autocomplete: 'off', spellcheck: 'false'
-      });
-      baseInp.addEventListener('input', function () {
-        var v = baseInp.value.trim();
-        if (v) state.bases[id] = v; else delete state.bases[id];
-        save();
-        renderBanner();
-      });
-      baseInp.addEventListener('change', function () {
-        if (state.keys[id] || P.keyOptional) ensureModels(id, true);
-      });
-      baseBox.appendChild(baseInp);
-      baseBox.appendChild(el('button', {
-        class: 'btn ghost small', type: 'button', text: t('clearKey'),
-        onclick: function () {
-          delete state.bases[id];
-          baseInp.value = '';
-          save(); renderBanner();
-        }
-      }));
-      row.appendChild(baseBox);
+      if (P.baseEditable) {
+        var baseBox = el('div', { class: 'key-input base' });
+        var baseInp = el('input', {
+          type: 'url', dir: 'ltr', value: state.bases[id] || '',
+          placeholder: P.baseUrl || 'https://...', autocomplete: 'off', spellcheck: 'false'
+        });
+        baseInp.addEventListener('input', function () {
+          var v = baseInp.value.trim();
+          if (v) state.bases[id] = v; else delete state.bases[id];
+          save();
+          renderBanner();
+        });
+        baseInp.addEventListener('change', function () {
+          if (state.keys[id]) {
+            state.keys[id] = '';
+            noticeNote = t('keyClearedOnBaseChange');
+          }
+          save();
+          renderKeys();
+          renderBanner();
+          renderHint();
+          if (state.keys[id] || P.keyOptional) ensureModels(id, true);
+        });
+        baseBox.appendChild(baseInp);
+        baseBox.appendChild(el('button', {
+          class: 'btn ghost small', type: 'button', text: t('clearKey'),
+          onclick: function () {
+            delete state.bases[id];
+            state.keys[id] = '';
+            baseInp.value = '';
+            save(); renderKeys(); renderBanner();
+          }
+        }));
+        row.appendChild(baseBox);
+      } else {
+        row.appendChild(el('p', { class: 'key-help base-fixed', dir: 'ltr', text: P.baseUrl }));
+      }
 
       if (id === 'openai') row.appendChild(el('p', { class: 'key-help note-warn', text: t('openaiNote') }));
       if (id === 'ollama') row.appendChild(el('p', { class: 'key-help note-warn', text: t('ollamaNote') }));
@@ -1357,7 +1437,10 @@
     });
     $('#clearDataBtn').addEventListener('click', function () {
       if (!window.confirm(t('clearDataConfirm'))) return;
-      try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(KEYS_KEY);
+      } catch (e) { /* ignore */ }
       window.location.reload();
     });
     $('#sysSave').addEventListener('click', function () {
