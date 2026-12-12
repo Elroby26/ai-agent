@@ -55,11 +55,18 @@
     var out = [];
     (messages || []).forEach(function (m) {
       var text = (m && m.text ? String(m.text) : '').trim();
-      if (!text) return;
+      var images = (m && m.images && m.images.length) ? m.images : null;
+      if (!text && !images) return;
       var role = m.role === 'assistant' ? 'assistant' : 'user';
       var last = out[out.length - 1];
-      if (last && last.role === role) last.text += '\n\n' + text;
-      else out.push({ role: role, text: text });
+      if (last && last.role === role) {
+        if (text) last.text = last.text ? last.text + '\n\n' + text : text;
+        if (images) last.images = (last.images || []).concat(images);
+      } else {
+        var entry = { role: role, text: text };
+        if (images) entry.images = images.slice();
+        out.push(entry);
+      }
     });
     while (out.length && out[0].role !== 'user') out.shift();
     return out;
@@ -102,12 +109,56 @@
     return { text: out, usage: meta.usage, model: meta.model, finish: meta.finish };
   }
 
+
+  function splitDataUrl(dataUrl) {
+    var m = /^data:([^;]+);base64,(.*)$/.exec(String(dataUrl || ''));
+    if (!m) return null;
+    return { mime: m[1], data: m[2] };
+  }
+
+  function openaiContent(m) {
+    var text = m && m.text ? String(m.text) : '';
+    var imgs = (m && m.images) || [];
+    if (!imgs.length) return text;
+    var parts = [];
+    if (text) parts.push({ type: 'text', text: text });
+    imgs.forEach(function (img) {
+      if (img && img.dataUrl) parts.push({ type: 'image_url', image_url: { url: img.dataUrl } });
+    });
+    return parts.length ? parts : text;
+  }
+
+  function anthropicContent(m) {
+    var text = m && m.text ? String(m.text) : '';
+    var imgs = (m && m.images) || [];
+    if (!imgs.length) return text;
+    var parts = [];
+    imgs.forEach(function (img) {
+      var d = splitDataUrl(img && img.dataUrl);
+      if (d) parts.push({ type: 'image', source: { type: 'base64', media_type: d.mime, data: d.data } });
+    });
+    if (text) parts.push({ type: 'text', text: text });
+    return parts.length ? parts : text;
+  }
+
+  function geminiParts(m) {
+    var text = m && m.text ? String(m.text) : '';
+    var imgs = (m && m.images) || [];
+    var parts = [];
+    imgs.forEach(function (img) {
+      var d = splitDataUrl(img && img.dataUrl);
+      if (d) parts.push({ inline_data: { mime_type: d.mime, data: d.data } });
+    });
+    if (text) parts.push({ text: text });
+    return parts.length ? parts : [{ text: '' }];
+  }
+
   /* ---------------------------------------------------------------- OpenAI shape */
   function openaiBody(model, system, messages) {
     var body = { model: model, messages: [] };
     if (system) body.messages.push({ role: 'system', content: system });
     (messages || []).forEach(function (m) {
-      body.messages.push({ role: m.role, content: m.text });
+      body.messages.push({ role: m.role, content: openaiContent(m) });
     });
     return body;
   }
@@ -206,6 +257,7 @@
     {
       id: 'groq', label: 'Groq',
       base: 'https://api.groq.com/openai/v1',
+      vision: 'model',
       keyHosts: ['api.groq.com'],
       keyUrl: 'https://console.groq.com/keys', keyPlaceholder: 'gsk_...',
       fallback: ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
@@ -214,6 +266,7 @@
     {
       id: 'mistral', label: 'Mistral',
       base: 'https://api.mistral.ai/v1',
+      vision: 'model',
       keyHosts: ['api.mistral.ai'],
       keyUrl: 'https://console.mistral.ai/api-keys', keyPlaceholder: '...',
       fallback: [],
@@ -222,6 +275,7 @@
     {
       id: 'deepseek', label: 'DeepSeek',
       base: 'https://api.deepseek.com/v1',
+      vision: 'model',
       keyHosts: ['api.deepseek.com'],
       keyUrl: 'https://platform.deepseek.com/api_keys', keyPlaceholder: 'sk-...',
       fallback: ['deepseek-flash', 'deepseek-v4-pro'],
@@ -230,6 +284,7 @@
     {
       id: 'xai', label: 'xAI (Grok)',
       base: 'https://api.x.ai/v1',
+      vision: 'yes',
       keyHosts: ['api.x.ai'],
       keyUrl: 'https://console.x.ai', keyPlaceholder: 'xai-...',
       fallback: ['grok-4.7'],
@@ -238,6 +293,7 @@
     {
       id: 'openrouter', label: 'OpenRouter',
       base: 'https://openrouter.ai/api/v1',
+      vision: 'model',
       keyHosts: ['openrouter.ai'],
       keyUrl: 'https://openrouter.ai/keys', keyPlaceholder: 'sk-or-...',
       fallback: ['openai/gpt-6.3-astra', 'meta/muse-ember-1.1:free', 'nvidia/nemotron-3.5-super-vl:free'],
@@ -248,6 +304,7 @@
     {
       id: 'together', label: 'Together',
       base: 'https://api.together.xyz/v1',
+      vision: 'model',
       keyHosts: ['api.together.xyz'],
       keyUrl: 'https://api.together.ai/settings/api-keys', keyPlaceholder: '...',
       fallback: ['deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'],
@@ -256,6 +313,7 @@
     {
       id: 'cerebras', label: 'Cerebras',
       base: 'https://api.cerebras.ai/v1',
+      vision: 'no',
       keyHosts: ['api.cerebras.ai'],
       keyUrl: 'https://cloud.cerebras.ai', keyPlaceholder: 'csk-...',
       fallback: ['gpt-oss-120b', 'qwen-3.8-27b', 'inkling-2-small'],
@@ -264,6 +322,7 @@
     {
       id: 'ollama', label: 'Ollama (local)',
       base: 'http://localhost:11434/v1',
+      vision: 'model',
       keyHosts: ['localhost:11434', '127.0.0.1:11434'],
       keyUrl: 'https://ollama.com/download', keyPlaceholder: '',
       fallback: [],
@@ -288,6 +347,7 @@
       cors: c.cors || 'unknown',
       publicModels: !!c.publicModels,
       baseEditable: !!c.baseEditable,
+      vision: c.vision || 'unknown',
       modelsHost: (function () { try { return new URL(c.base).host; } catch (e) { return c.base; } })(),
       listModels: function (key, baseUrl) {
         return openaiModels({ key: key, baseUrl: baseUrl }, { base: c.base, label: c.label, keyHosts: c.keyHosts });
@@ -320,6 +380,7 @@
         .filter(function (id) { return /^(gpt-|o[1-9]|chatgpt-)/.test(id); });
     },
     keyHosts: ['api.openai.com'],
+    vision: 'yes',
     chat: function (o) {
       return openaiChat(o, { base: 'https://api.openai.com/v1', label: 'OpenAI', keyHosts: ['api.openai.com'] });
     },
@@ -335,6 +396,7 @@
     baseUrl: 'https://api.anthropic.com/v1',
     keyUrl: 'https://console.anthropic.com/settings/keys',
     keyPlaceholder: 'sk-ant-...',
+    vision: 'yes',
     fallback: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
     cors: 'ok',
     modelsHost: 'api.anthropic.com',
@@ -359,7 +421,7 @@
       var body = {
         model: o.model,
         max_tokens: 4096,
-        messages: o.messages.map(function (m) { return { role: m.role, content: m.text }; })
+        messages: o.messages.map(function (m) { return { role: m.role, content: anthropicContent(m) }; })
       };
       if (o.system) body.system = o.system;
       var res = await fetch(base + '/messages', {
@@ -383,7 +445,7 @@
         model: o.model,
         max_tokens: 4096,
         stream: true,
-        messages: o.messages.map(function (m) { return { role: m.role, content: m.text }; })
+        messages: o.messages.map(function (m) { return { role: m.role, content: anthropicContent(m) }; })
       };
       if (o.system) body.system = o.system;
       var res = await fetch(base + '/messages', {
@@ -431,6 +493,7 @@
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     keyUrl: 'https://aistudio.google.com/apikey',
     keyPlaceholder: 'AIza...',
+    vision: 'yes',
     fallback: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-2.5-pro'],
     cors: 'ok',
     modelsHost: 'generativelanguage.googleapis.com',
@@ -448,7 +511,7 @@
       var base = trimBase(o.baseUrl) || 'https://generativelanguage.googleapis.com/v1beta';
       var body = {
         contents: o.messages.map(function (m) {
-          return { role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.text }] };
+          return { role: m.role === 'assistant' ? 'model' : 'user', parts: geminiParts(m) };
         })
       };
       if (o.system) body.systemInstruction = { parts: [{ text: o.system }] };
@@ -476,7 +539,7 @@
       var base = trimBase(o.baseUrl) || 'https://generativelanguage.googleapis.com/v1beta';
       var body = {
         contents: o.messages.map(function (m) {
-          return { role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.text }] };
+          return { role: m.role === 'assistant' ? 'model' : 'user', parts: geminiParts(m) };
         })
       };
       if (o.system) body.systemInstruction = { parts: [{ text: o.system }] };
@@ -529,6 +592,7 @@
     baseEditable: true,
     modelsHost: '',
     keyHosts: [],
+    vision: 'unknown',
     listModels: function (key, baseUrl) {
       return openaiModels({ key: key, baseUrl: baseUrl }, { base: '', label: 'Server', keyHosts: [] });
     },
