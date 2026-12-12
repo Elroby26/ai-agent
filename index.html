@@ -52,7 +52,11 @@
     <div class="banner" id="keyBanner" hidden></div>
     <section class="chat" id="chat" aria-live="polite"></section>
     <div class="composer-wrap">
+      <div class="attachments" id="attachments" hidden></div>
+      <div class="attach-note" id="attachNote" hidden></div>
       <div class="composer">
+        <button class="icon-btn attach" id="attachBtn" type="button" title="أضف صورة" aria-label="أضف صورة">+</button>
+        <input type="file" id="fileInput" accept="image/*" multiple hidden />
         <textarea id="input" rows="1" placeholder="اكتب سؤالك…" aria-label="رسالتك"></textarea>
         <button class="btn primary send" id="sendBtn" type="button">إرسال</button>
         <button class="btn danger send" id="stopBtn" type="button" hidden>إيقاف</button>
