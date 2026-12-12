@@ -617,7 +617,7 @@
   function startTimer() {
     if (timerHandle) return;
     timerHandle = setInterval(function () {
-      $$('.pending .elapsed').forEach(function (n) {
+      $$('.pending .elapsed, .answer.streaming .elapsed').forEach(function (n) {
         var s = n.getAttribute('data-start');
         if (s) n.textContent = fmtMs(Date.now() - Number(s));
       });
@@ -667,7 +667,7 @@
   }
 
   function answerBlock(m) {
-    var box = el('div', { class: 'answer' + (m.kind === 'error' ? ' error' : '') });
+    var box = el('div', { class: 'answer' + (m.kind === 'error' ? ' error' : '') + (m.streaming ? ' streaming' : '') });
     var head = el('div', { class: 'head' });
     head.appendChild(el('span', { class: 'who' }, [
       el('span', { class: 'dot ' + (m.provider || 'custom') }),
@@ -680,7 +680,14 @@
     } else if (m.kind === 'text') {
       metrics.push(t('noUsage'));
     }
-    if (metrics.length) head.appendChild(el('span', { class: 'metrics', text: metrics.join(' · ') }));
+    if (m.streaming) {
+      head.appendChild(el('span', {
+        class: 'metrics elapsed', 'data-start': String(m.startedAt || Date.now()),
+        text: fmtMs(Date.now() - (m.startedAt || Date.now()))
+      }));
+    } else if (metrics.length) {
+      head.appendChild(el('span', { class: 'metrics', text: metrics.join(' · ') }));
+    }
     box.appendChild(head);
 
     var body = el('div', { class: 'body' });
@@ -708,6 +715,7 @@
         onclick: function () { chooseAnswer(m); }
       }));
     }
+    if (m.note) foot.appendChild(el('span', { class: 'note-line', text: m.note }));
     if (foot.childNodes.length) box.appendChild(foot);
     return box;
   }
@@ -773,7 +781,7 @@
 
     if (!conv || !conv.messages.length) {
       chat.appendChild(welcomeCard());
-      pending.filter(function (p) { return conv && p.convId === conv.id; })
+      pending.filter(function (p) { return conv && p.convId === conv.id && !p.hidden; })
         .forEach(function (p) { chat.appendChild(pendingCard(p)); });
       return;
     }
@@ -787,7 +795,7 @@
     });
     var liveGroups = {};
     pending.forEach(function (p) {
-      if (p.convId === conv.id && p.groupId) liveGroups[p.groupId] = true;
+      if (p.convId === conv.id && p.groupId && !p.hidden) liveGroups[p.groupId] = true;
     });
 
     var done = {};
@@ -799,7 +807,7 @@
         if (done[m.compareGroup]) return;
         done[m.compareGroup] = true;
         var pend = pending.filter(function (p) {
-          return p.convId === conv.id && p.groupId === m.compareGroup;
+          return p.convId === conv.id && p.groupId === m.compareGroup && !p.hidden;
         });
         var grid = el('div', { class: 'compare-grid' });
         byGroup[m.compareGroup].forEach(function (x) { grid.appendChild(answerBlock(x)); });
@@ -814,12 +822,12 @@
       if (done[g]) return;
       done[g] = true;
       var grid = el('div', { class: 'compare-grid' });
-      pending.filter(function (p) { return p.convId === conv.id && p.groupId === g; })
+      pending.filter(function (p) { return p.convId === conv.id && p.groupId === g && !p.hidden; })
         .forEach(function (p) { grid.appendChild(pendingCard(p)); });
       chat.appendChild(grid);
     });
 
-    pending.filter(function (p) { return p.convId === conv.id && !p.groupId; })
+    pending.filter(function (p) { return p.convId === conv.id && !p.groupId && !p.hidden; })
       .forEach(function (p) { chat.appendChild(pendingCard(p)); });
   }
 
@@ -894,33 +902,75 @@
     scrollBottom(true);
 
     var messages = MA.normalizeMessages(o.context.concat([{ role: 'user', text: o.text }]));
+    var args = {
+      key: state.keys[o.tg.provider],
+      model: o.tg.model,
+      system: o.conv.system || state.defaultSystem || '',
+      messages: messages,
+      signal: ctrl.signal,
+      baseUrl: state.bases[o.tg.provider] || ''
+    };
+    var live = null;
     try {
       var P = PROVIDERS[o.tg.provider];
-      var res = await P.chat({
-        key: state.keys[o.tg.provider],
-        model: o.tg.model,
-        system: o.conv.system || state.defaultSystem || '',
-        messages: messages,
-        signal: ctrl.signal,
-        baseUrl: state.bases[o.tg.provider] || ''
-      });
-      var ms = Date.now() - p.startedAt;
-      var msg = {
-        id: uid(), role: 'assistant', kind: 'text',
-        text: res.text || '', provider: o.tg.provider,
-        model: res.model || o.tg.model, ms: ms, usage: res.usage || null,
-        compareGroup: o.groupId || null, ts: Date.now()
-      };
-      if (!res.text) { msg.kind = 'error'; msg.text = t('emptyAnswer'); }
-      o.conv.messages.push(msg);
+      var res;
+      if (P.chatStream) {
+        live = {
+          id: uid(), role: 'assistant', kind: 'text', text: '',
+          provider: o.tg.provider, model: o.tg.model, ms: null, usage: null,
+          compareGroup: o.groupId || null, ts: Date.now(),
+          streaming: true, startedAt: p.startedAt
+        };
+        o.conv.messages.push(live);
+        p.hidden = true;
+        var lastPaint = 0;
+        var onDelta = function (piece, full) {
+          live.text = full;
+          var now = Date.now();
+          if (now - lastPaint > 80) { lastPaint = now; renderChat(); scrollBottom(false); }
+        };
+        res = await P.chatStream(args, onDelta);
+        live.streaming = false;
+        live.ms = Date.now() - p.startedAt;
+        if (res && res.text) live.text = res.text;
+        if (res && res.model) live.model = res.model;
+        if (res && res.usage) live.usage = res.usage;
+        if (!live.text) { live.kind = 'error'; live.text = t('emptyAnswer'); }
+      } else {
+        res = await P.chat(args);
+        var ms = Date.now() - p.startedAt;
+        var msg = {
+          id: uid(), role: 'assistant', kind: 'text',
+          text: res.text || '', provider: o.tg.provider,
+          model: res.model || o.tg.model, ms: ms, usage: res.usage || null,
+          compareGroup: o.groupId || null, ts: Date.now()
+        };
+        if (!res.text) { msg.kind = 'error'; msg.text = t('emptyAnswer'); }
+        o.conv.messages.push(msg);
+      }
     } catch (err) {
-      o.conv.messages.push({
-        id: uid(), role: 'assistant', kind: 'error',
-        text: describeError(err, o.tg.provider),
-        provider: o.tg.provider, model: o.tg.model,
-        ms: Date.now() - p.startedAt, compareGroup: o.groupId || null,
-        ts: Date.now(), status: err && err.status ? err.status : 0
-      });
+      var aborted = err && err.name === 'AbortError';
+      if (live) {
+        live.streaming = false;
+        live.ms = Date.now() - p.startedAt;
+        if (aborted) {
+          live.note = t('stopped');
+        } else if (!live.text) {
+          live.kind = 'error';
+          live.text = describeError(err, o.tg.provider);
+          live.status = err && err.status ? err.status : 0;
+        } else {
+          live.note = describeError(err, o.tg.provider).split('\n')[0];
+        }
+      } else {
+        o.conv.messages.push({
+          id: uid(), role: 'assistant', kind: 'error',
+          text: describeError(err, o.tg.provider),
+          provider: o.tg.provider, model: o.tg.model,
+          ms: Date.now() - p.startedAt, compareGroup: o.groupId || null,
+          ts: Date.now(), status: err && err.status ? err.status : 0
+        });
+      }
     } finally {
       pending = pending.filter(function (x) { return x.id !== p.id; });
       controllers = controllers.filter(function (c) { return c !== ctrl; });
