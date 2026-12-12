@@ -403,6 +403,15 @@ dialog.sheet::backdrop { background: rgba(4, 6, 12, .62); backdrop-filter: blur(
 }
 .key-input input:focus { border-color: var(--accent); outline: none; }
 .key-help { font-size: 11px; color: var(--faint); margin: 6px 0 0; }
+.key-help.note-warn { color: var(--warn); }
+.cors {
+  font-size: 10px; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--faint);
+}
+.cors-ok { color: var(--ok); border-color: rgba(55, 211, 155, .4); }
+.cors-blocked { color: var(--danger); border-color: rgba(255, 107, 107, .45); }
+.cors-local, .cors-unknown { color: var(--warn); border-color: rgba(255, 181, 71, .35); }
+.key-input.base { margin-top: 6px; }
 .key-help a { color: var(--accent); }
 
 /* ---------- mobile ---------- */
